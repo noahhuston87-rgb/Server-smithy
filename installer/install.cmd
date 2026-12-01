@@ -34,7 +34,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command ^
 rem Show up in Settings > Apps so it can be uninstalled normally.
 ie4uinit.exe -show >nul 2>nul
 reg add "%KEY%" /v DisplayName /d "Server Smithy" /f >nul
-reg add "%KEY%" /v DisplayVersion /d "3.1.0" /f >nul
+reg add "%KEY%" /v DisplayVersion /d "3.1.1" /f >nul
 reg add "%KEY%" /v Publisher /d "Server Smithy" /f >nul
 reg add "%KEY%" /v DisplayIcon /d "\"%EXE%\"" /f >nul
 reg add "%KEY%" /v InstallLocation /d "%DEST%" /f >nul

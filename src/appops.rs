@@ -221,7 +221,9 @@ pub const GITHUB_REPO: &str = "noahhuston87-rgb/Server-smithy";
 
 /// "3.1.0" -> [3, 1, 0]; tags like "v3.1.0" work too.
 fn version_parts(v: &str) -> Vec<u64> {
-    v.trim().trim_start_matches(['v', 'V']).split(|c: char| c == '.' || c == '-').map_while(|p| p.parse::<u64>().ok()).collect()
+    // Works for "v3.1.0", "3.1", "Server_Smithy_3.1", "Server Smithy 3.2.1"...
+    let start = v.find(|c: char| c.is_ascii_digit()).unwrap_or(v.len());
+    v[start..].split(|c: char| !c.is_ascii_digit()).take_while(|p| !p.is_empty()).map_while(|p| p.parse::<u64>().ok()).collect()
 }
 
 /// True when `latest` is a newer version than `current`.
@@ -254,7 +256,7 @@ pub fn check_github_update(app: &Arc<App>) -> Result<Json, String> {
     let current = crate::app::VERSION;
     Ok(Json::obj()
         .with("current", current)
-        .with("latest", tag.trim_start_matches(['v', 'V']))
+        .with("latest", version_parts(&tag).iter().map(|n| n.to_string()).collect::<Vec<_>>().join("."))
         .with("newer", !tag.is_empty() && is_newer(&tag, current) && !asset.is_empty())
         .with("notes", rel.str_or("body", ""))
         .with("page", rel.str_or("html_url", ""))
@@ -301,5 +303,8 @@ mod tests {
         assert!(!is_newer("v3.1.0", "3.1.0"));
         assert!(!is_newer("3.0.9", "3.1.0"));
         assert!(!is_newer("", "3.1.0"));
+        assert!(!is_newer("Server_Smithy_3.1", "3.1.0"));
+        assert!(is_newer("Server_Smithy_3.2", "3.1.0"));
+        assert!(is_newer("Server Smithy 3.1.1", "3.1.0"));
     }
 }
