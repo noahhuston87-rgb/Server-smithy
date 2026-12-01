@@ -60,7 +60,9 @@ If you try to start a second one, Server Smithy tells you which server has the p
 ## Install
 
 1. Go to the [**Releases**](../../releases) page.
-2. Download **`ServerSmithy-Setup.exe`** (installer) or just **`Server-Smithy.exe`** (no install, run it from any folder).
+2. Download **`Server-Smithy.exe`** and put it in any folder (for example `D:\ServerSmithy`), then double-click it.
+   Want a proper installer with Start-menu shortcuts and an uninstaller instead? Download the source and run
+   `make-installer.bat` on your PC; it makes `ServerSmithy-Setup.exe`.
 3. Windows may say *"Windows protected your PC"* because the app isn't signed. Click **More info**, then **Run anyway**.
 
 Your servers live in `Documents\Server Smithy\servers\`. Every server folder there shows up automatically.
@@ -128,7 +130,7 @@ or by hand: `cargo build --release`
 1. Bump `version` in `Cargo.toml` and push to `main`.
 2. On GitHub: **Releases → Draft a new release**, type a tag that matches the version (e.g. `v3.2.0`),
    write what changed, and click **Publish release**.
-3. GitHub Actions builds `Server-Smithy.exe` and `ServerSmithy-Setup.exe` and attaches them to that release
+3. GitHub Actions builds `Server-Smithy.exe` and attaches it to that release
    (takes a few minutes). Everyone's app then sees the update and can install it with one click.
 
 ## Project layout

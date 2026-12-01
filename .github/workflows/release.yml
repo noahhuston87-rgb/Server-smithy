@@ -61,4 +61,4 @@ jobs:
             ⚠️ **Port forwarding is still up to you** - see the README for how to open your ports.
 
             **Already have Server Smithy 3.1 or newer?** Settings → Update the app… → *Update from GitHub*.
-            **Coming from 3.0 / the Java app?** Run `Update Server Smithy.bat` from the repo once, or download `Server-Smithy.exe` below.
+            **Coming from 3.0 / the Java app?** Run `Update Server Smithy.bat` from the repo once, or download `Server-Smithy.exe` below and replace your old `Server Smithy.exe` with it.
