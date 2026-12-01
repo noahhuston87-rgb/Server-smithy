@@ -125,10 +125,11 @@ or by hand: `cargo build --release`
 
 ### Publishing a new version
 
-1. Bump `version` in `Cargo.toml`.
-2. Commit, then tag and push: `git tag v3.2.0 && git push origin v3.2.0`.
-3. GitHub Actions builds `Server-Smithy.exe` and `ServerSmithy-Setup.exe` and attaches them to a Release.
-   Everyone's app sees the update and can install it with one click.
+1. Bump `version` in `Cargo.toml` and push to `main`.
+2. On GitHub: **Releases → Draft a new release**, type a tag that matches the version (e.g. `v3.2.0`),
+   write what changed, and click **Publish release**.
+3. GitHub Actions builds `Server-Smithy.exe` and `ServerSmithy-Setup.exe` and attaches them to that release
+   (takes a few minutes). Everyone's app then sees the update and can install it with one click.
 
 ## Project layout
 
