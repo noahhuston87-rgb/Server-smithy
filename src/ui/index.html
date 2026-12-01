@@ -1,0 +1,1294 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Server Smithy</title>
+<link rel="icon" type="image/png" href="/favicon.png?v=3">
+<link rel="apple-touch-icon" href="/logo.png?v=3">
+<style>
+@font-face{font-family:"Chakra Petch";src:url(/fonts/ChakraPetch-Regular.ttf);font-weight:400}
+@font-face{font-family:"Chakra Petch";src:url(/fonts/ChakraPetch-SemiBold.ttf);font-weight:500 600}
+@font-face{font-family:"Chakra Petch";src:url(/fonts/ChakraPetch-Bold.ttf);font-weight:700}
+@font-face{font-family:"Michroma";src:url(/fonts/Michroma-Regular.ttf)}
+:root{
+  --side:#09090b;--bg:#0e0f11;--card:#141518;--card2:#17181b;--sel:#1d1f23;--btn:#1c1e21;--line:#222428;--line2:#2c2f34;
+  --text:#e6e8eb;--dim:#9aa0a8;--faint:#666b73;--silver1:#eef0f2;--silver2:#a2a8af;
+  --good:#9fd7b5;--bad:#ff7b7b;--warn:#f0b35a;
+  --mono:"Cascadia Mono",Consolas,ui-monospace,"Liberation Mono",monospace;
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font:14px/1.45 "Chakra Petch","Segoe UI",system-ui,sans-serif}
+button,input,select,textarea{font:inherit;color:inherit}
+::-webkit-scrollbar{width:10px;height:10px}::-webkit-scrollbar-thumb{background:#2a2d32;border-radius:6px;border:2px solid var(--bg)}::-webkit-scrollbar-track{background:transparent}
+button{background:var(--btn);border:1px solid var(--line2);border-radius:5px;padding:6px 14px;cursor:pointer;white-space:nowrap}
+button:hover:not(:disabled){border-color:#3d4148;background:#212328}
+button.silver{background:linear-gradient(180deg,var(--silver1),var(--silver2));border-color:#c9cdd2;color:#111214;font-weight:600}
+button.silver:hover:not(:disabled){background:linear-gradient(180deg,#fff,#b6bbc1)}
+button.ghost{background:none;border-color:transparent;color:var(--dim)}
+button.ghost:hover:not(:disabled){color:var(--text);background:none;border-color:transparent}
+button.danger{color:var(--bad)}
+button:disabled{opacity:.45;cursor:default}
+button.small{padding:3px 9px;font-size:12.5px}
+input,select,textarea{background:var(--card);border:1px solid var(--line2);border-radius:4px;padding:5px 9px;min-width:0;outline:none}
+input:focus,select:focus,textarea:focus{border-color:#5b6068}
+input::placeholder,textarea::placeholder{color:#5a5f67}
+select{appearance:none;background-image:linear-gradient(45deg,transparent 50%,var(--dim) 50%),linear-gradient(135deg,var(--dim) 50%,transparent 50%);background-position:calc(100% - 15px) 50%,calc(100% - 10px) 50%;background-size:5px 5px;background-repeat:no-repeat;padding-right:28px}
+input[type=number]{width:90px}
+a{color:var(--silver1)}
+.caps{font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:var(--faint)}
+.mich{font-family:Michroma,"Chakra Petch",sans-serif}
+.dim{color:var(--dim)}.faint{color:var(--faint)}.good{color:var(--good)}.bad{color:var(--bad)}.warn{color:var(--warn)}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.spacer{flex:1}
+/* switch */
+.sw{position:relative;display:inline-block;width:34px;height:18px;flex:none;cursor:pointer}
+.sw input{opacity:0;width:0;height:0;position:absolute}
+.sw span{position:absolute;inset:0;border-radius:10px;background:#2a2d32;border:1px solid #3a3e44;transition:.15s}
+.sw span:before{content:"";position:absolute;width:12px;height:12px;left:2px;top:2px;border-radius:50%;background:#8f959c;transition:.15s}
+.sw input:checked+span{background:linear-gradient(180deg,var(--silver1),var(--silver2));border-color:#c9cdd2}
+.sw input:checked+span:before{transform:translateX(16px);background:#16171a}
+label.chk{display:inline-flex;align-items:center;gap:8px;cursor:pointer;color:var(--text)}
+/* layout */
+.app{display:grid;grid-template-columns:256px 1fr;height:100vh}
+.app.collapsed{grid-template-columns:66px 1fr}
+.side{background:var(--side);display:flex;flex-direction:column;min-height:0;border-right:1px solid #111215}
+.brand{display:flex;align-items:center;gap:12px;padding:18px 16px 14px 18px}
+.brand img{width:34px;height:34px;flex:none}
+.brand .bt{line-height:1.05}.brand .bt b{font:400 15px Michroma;letter-spacing:.06em;display:block}.brand .bt i{font:400 10px Michroma;letter-spacing:.34em;color:var(--dim);font-style:normal}
+.brand .col{margin-left:auto;padding:4px 7px;background:none;border:none;color:var(--dim);font-size:15px}
+.side .lbl{padding:18px 22px 8px}
+.slist{flex:1;overflow:auto;padding:0 10px}
+.sitem{display:flex;align-items:center;gap:12px;padding:8px 10px;border-radius:6px;cursor:pointer;margin-bottom:4px;position:relative}
+.sitem:hover{background:#141518}
+.sitem.sel{background:var(--sel)}
+.sitem.sel:before{content:"";position:absolute;left:-10px;top:8px;bottom:8px;width:3px;border-radius:2px;background:#c7cbd0}
+.av{width:32px;height:32px;border-radius:50%;flex:none;display:grid;place-items:center;font-weight:500;color:#26282c;background:radial-gradient(circle at 35% 30%,#f4f5f7,#a5abb2 70%,#8a9097);position:relative;font-size:14px}
+.av.big{width:46px;height:46px;font-size:20px}
+.av .st{position:absolute;right:-2px;bottom:-2px;width:11px;height:11px;border-radius:50%;background:#5c6168;border:2px solid var(--side)}
+.av .st.running{background:#7ee0a6}.av .st.starting,.av .st.stopping,.av .st.installing{background:var(--warn)}.av .st.crashed{background:var(--bad)}
+.sitem .nm{min-width:0}.sitem .nm b{font-weight:500;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.sitem .nm small{color:var(--dim);font-size:12px}
+.nav{padding:10px 10px 16px}
+.nav button{display:flex;align-items:center;gap:14px;width:100%;background:none;border:none;color:#c4c8ce;padding:9px 12px;border-radius:6px;text-align:left}
+.nav button:hover{background:#141518;color:#fff}
+.nav button.on{background:var(--sel);color:#fff}
+.nav svg,.sitem svg{width:17px;height:17px;flex:none;stroke:currentColor;fill:none;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.app.collapsed .bt,.app.collapsed .lbl,.app.collapsed .sitem .nm,.app.collapsed .nav span{display:none}
+.app.collapsed .brand{padding:18px 16px 14px;flex-direction:column}
+.app.collapsed .brand .col{margin:6px 0 0}
+.main{display:flex;flex-direction:column;min-width:0;min-height:0;padding-right:34px}
+input[type=range]{accent-color:#c7cbd0;padding:0;border:none;background:none}
+.head{padding:26px 32px 0}
+.hrow{display:flex;align-items:center;gap:14px}
+.hrow h1{font-weight:500;font-size:22px;margin:0;letter-spacing:.01em}
+.hrow .sub{color:var(--dim);font-size:13px}
+.hbtns{margin-left:auto;display:flex;gap:8px;align-items:center}
+.hbtns button{padding:6px 16px}
+.dots{width:34px;height:34px;border-radius:50%;padding:0!important;display:grid;place-items:center}
+.stats{display:flex;margin:14px 0 0}
+.stat{padding:0 16px 0 0;margin-right:16px;border-right:1px solid var(--line);min-width:84px}
+.stat:last-child{border-right:none}
+.stat .v{font-weight:500;margin-top:1px;white-space:nowrap}
+.stat .v .d{display:inline-block;width:7px;height:7px;border-radius:50%;background:#7b8088;margin-right:6px;vertical-align:1px}
+.stat .v .d.running{background:#7ee0a6}.stat .v .d.crashed{background:var(--bad)}.stat .v .d.starting,.stat .v .d.stopping,.stat .v .d.installing{background:var(--warn)}
+.tabs{display:flex;gap:4px;margin-top:22px;border-bottom:1px solid var(--line);overflow-x:auto}
+.tab{background:none;border:none;border-radius:0;padding:9px 15px 10px;color:#c2c6cc;border-bottom:2px solid transparent;margin-bottom:-1px}
+.tab:hover:not(:disabled){background:none;color:#fff;border-color:transparent;border-bottom-color:#555a61}
+.tab.on{color:#fff;border-bottom-color:#c7cbd0;font-weight:500}
+.body{flex:1;overflow:auto;padding:22px 32px 26px;min-height:0}
+.body.fill{display:flex;flex-direction:column;overflow:hidden}
+.card{background:var(--card);border:1px solid var(--line);border-radius:5px;padding:14px 18px;margin-bottom:12px}
+.card>.caps:first-child{margin-bottom:10px;display:block}
+.help{color:var(--dim);font-size:13px}
+.form{display:grid;grid-template-columns:150px 1fr;gap:12px 14px;align-items:center}
+.form>label{color:#d4d7db}
+.empty{color:var(--faint);padding:34px;text-align:center}
+/* console */
+.ctool{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:10px}
+.seg{display:flex;border:1px solid var(--line2);border-radius:5px;overflow:hidden;background:var(--card)}
+.seg button{border:none;border-radius:0;background:none;color:var(--dim);padding:5px 12px}
+.seg button.on{background:#25282c;color:#fff;box-shadow:inset 0 0 0 1px #4a4f56;border-radius:4px}
+.cwrap{flex:1;display:flex;gap:10px;min-height:0}
+.out{flex:1;overflow:auto;background:#0a0b0c;border:1px solid var(--line);border-radius:4px;padding:10px 14px;font:12.5px/1.55 var(--mono);white-space:pre-wrap;word-break:break-word;color:#c9cdd2}
+.out .w{color:var(--warn)}.out .e{color:var(--bad)}.out .s{color:#e8e9eb;font-weight:600}.out .c{color:#9cc3ff}.out .j{color:var(--good)}.out .h{display:none}
+.drawer{width:290px;flex:none;border-left:1px solid var(--line);padding:4px 0 0 12px;display:flex;flex-direction:column;min-height:0}
+.drawer.closed{display:none}
+.drawer .dl{flex:1;overflow:auto;margin-top:8px}
+.cmd{padding:6px 8px;border-radius:5px;cursor:pointer}
+.cmd:hover{background:#17191c}
+.cmd .t{font:12px var(--mono);color:var(--faint)}
+.qa{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0 10px}
+.cin{display:flex;align-items:center;gap:10px;background:var(--card);border:1px solid var(--line2);border-radius:5px;padding:5px 6px 5px 14px}
+.cin input{flex:1;background:none;border:none;font-family:var(--mono);padding:6px 0}
+.cin .sl{color:var(--dim);font-family:var(--mono)}
+.cmdform{border-top:1px solid var(--line);padding:10px 4px;display:flex;flex-direction:column;gap:8px}
+/* tables & rows */
+table{width:100%;border-collapse:collapse}
+th{font-weight:400;color:var(--dim);font-size:13px;padding:6px 8px;border:1px solid var(--line);background:#121316;text-align:center}
+td{padding:5px 8px;border:1px solid var(--line);vertical-align:middle}
+td input{width:100%;background:transparent;border-color:transparent}
+td input:focus{background:var(--card);border-color:#5b6068}
+.srow{display:flex;align-items:center;gap:16px;padding:10px 2px;border-bottom:1px solid var(--line)}
+.srow .l{flex:1;min-width:0}.srow .l b{font-weight:500;display:block}.srow .l small{display:block;color:var(--dim);font-size:13px}.srow .l code{font:12px var(--mono);color:var(--faint)}
+.srow input[type=text],.srow input:not([type]),.srow select{width:280px}
+.sect{display:flex;align-items:center;gap:10px;margin:18px 0 4px}
+.sect h2{font-weight:500;font-size:16px;margin:0}
+.grp{margin:16px 0 0}
+/* players */
+.pgrid{display:grid;grid-template-columns:290px 1fr;gap:0;min-height:0;flex:1}
+.plist{border-right:1px solid var(--line);overflow:auto;padding-right:10px}
+.pitem{padding:8px 10px;border-radius:5px;cursor:pointer}
+.pitem:hover{background:#141518}.pitem.sel{background:var(--sel)}
+.pitem b{font-weight:600}
+.pdot{display:inline-block;width:9px;height:9px;border-radius:50%;background:#6b7078;margin-right:6px}
+.pdot.on{background:#7ee0a6}
+.pdet{overflow:auto;padding:4px 0 0 26px}
+.acts{display:flex;flex-wrap:wrap;gap:6px}
+.tag{font-size:12px;padding:1px 7px;border-radius:4px;border:1px solid var(--line2);color:var(--dim);margin-right:4px}
+.tree{font:12.5px var(--mono)}
+.tree details{margin-left:14px}.tree summary{cursor:pointer;color:var(--dim)}
+.tree .leaf{display:flex;align-items:center;gap:6px;margin:2px 0 2px 14px}
+.tree .leaf .k{color:#c9d6ea}.tree .leaf .ty{color:var(--faint);font-size:11px}
+.tree .leaf input{padding:1px 6px;font:12px var(--mono);width:180px}
+input.chg,select.chg{border-color:#c7cbd0}
+/* mod settings */
+.msgrid{display:grid;grid-template-columns:280px 1fr;gap:10px;flex:1;min-height:0}
+.flist{background:var(--card);border:1px solid var(--line);border-radius:4px;overflow:auto;padding:4px}
+.fitem{padding:4px 8px;border-radius:4px;cursor:pointer;font-size:13px;word-break:break-all}
+.fitem:hover{background:#1b1d20}.fitem.sel{background:#25282c}
+.editor{flex:1;width:100%;resize:none;font:12.5px/1.5 var(--mono);background:#0a0b0c;white-space:pre;overflow:auto}
+/* modal & toast */
+.modal-bg{position:fixed;inset:0;background:#000b;display:grid;place-items:center;z-index:50;padding:16px}
+.modal{background:#121316;border:1px solid var(--line2);border-radius:8px;width:min(560px,100%);max-height:90vh;overflow:auto;padding:20px 22px}
+.modal h2{margin:0 0 14px;font-weight:500;font-size:18px}
+.modal .actions{display:flex;justify-content:flex-end;gap:8px;margin-top:18px}
+.toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:#1d1f23;border:1px solid #3a3e44;padding:9px 18px;border-radius:6px;z-index:60;max-width:90vw;box-shadow:0 8px 30px #000a}
+.toast.err{border-color:#7a3535;color:#ffc2c2}
+.menu{position:absolute;background:#16171a;border:1px solid var(--line2);border-radius:6px;padding:4px;z-index:40;min-width:190px;box-shadow:0 8px 30px #000a}
+.menu button{display:block;width:100%;text-align:left;background:none;border:none;padding:7px 12px}
+.menu button:hover{background:#222428}
+.menu .chk{display:flex}
+.cin{position:relative}
+.sugg{position:absolute;left:0;right:0;bottom:calc(100% + 6px);background:#121316;border:1px solid var(--line2);border-radius:6px;box-shadow:0 10px 30px #000c;z-index:30;max-height:340px;display:flex;flex-direction:column}
+.sugg .sh{padding:7px 12px;border-bottom:1px solid var(--line);font:12.5px var(--mono);color:var(--dim)}
+.sugg .sh b{color:var(--text);font-weight:600}
+.sugg .sl{overflow:auto}
+.sugg .si{display:flex;gap:10px;align-items:baseline;padding:5px 12px;cursor:pointer}
+.sugg .si:hover,.sugg .si.on{background:#25282c}
+.sugg .si .id{font:12px var(--mono);color:var(--faint);margin-left:auto;white-space:nowrap}
+.sugg .sf{padding:5px 12px;font-size:12px;color:var(--faint);border-top:1px solid var(--line)}
+.fieldwrap{position:relative}
+.fieldwrap .sugg{bottom:auto;top:calc(100% + 4px)}
+.playtab{writing-mode:vertical-rl;transform:rotate(180deg);padding:12px 6px!important;font:11px Michroma,sans-serif;letter-spacing:.12em;position:fixed;right:4px;top:150px;border-radius:8px;z-index:20}
+.playdrawer{position:fixed;right:0;top:0;bottom:0;width:340px;background:#121316;border-left:1px solid var(--line2);box-shadow:-10px 0 30px #000a;z-index:45;overflow:auto;padding:18px 18px 30px}
+.mobile-sel{display:none}
+@media (max-width:820px){
+  .app,.app.collapsed{grid-template-columns:1fr}
+  .side{display:none}
+  .main{padding-right:0}
+  .playtab{top:auto;bottom:90px}
+  .mobile-sel{display:flex;gap:8px;padding:10px 12px;background:var(--side)}
+  .mobile-sel select{flex:1}
+  .head{padding:14px 14px 0}.body{padding:14px}
+  .hrow{flex-wrap:wrap}.hbtns{margin-left:0;width:100%}
+  .stats{flex-wrap:wrap;gap:8px}
+  .pgrid,.msgrid{grid-template-columns:1fr}
+  .drawer{display:none}
+  .form{grid-template-columns:1fr}
+  .srow{flex-wrap:wrap}.srow input,.srow select{width:100%!important}
+}
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script>
+"use strict";
+const $=(s,e=document)=>e.querySelector(s);
+const $$=(s,e=document)=>[...e.querySelectorAll(s)];
+const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const enc=encodeURIComponent;
+const ICON={
+ plus:'<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>',
+ diag:'<svg viewBox="0 0 24 24"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg>',
+ backup:'<svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="5" rx="1"/><path d="M5 9v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9M10 13h4"/></svg>',
+ java:'<svg viewBox="0 0 24 24"><path d="M5 11h12v4a5 5 0 0 1-5 5H10a5 5 0 0 1-5-5z"/><path d="M17 12h1.5a2.5 2.5 0 0 1 0 5H17M9 3c0 2 2 2 2 4M13 3c0 2 2 2 2 4"/></svg>',
+ web:'<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>',
+ gear:'<svg viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg>',
+ launch:'<svg viewBox="0 0 24 24"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>',
+ folder:'<svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>',
+};
+const S={state:null,sel:null,tab:"console",page:null,info:null,seq:0,lines:[],hist:[],hi:-1,cmds:null,drawer:true,filter:"all",search:"",follow:true,
+  players:null,psel:null,psearch:"",dat:null,datEdits:{},collapsed:false,quick:null,modFolder:"mods",modSearch:"",msFile:null,msText:null,msDirty:false,msHide:true,msQuery:""};
+async function api(path,body,raw){
+  const opt=body===undefined?{}:{method:"POST",headers:{"Content-Type":raw?"application/octet-stream":"application/json"},body:raw?body:JSON.stringify(body)};
+  const r=await fetch("/api/"+path,opt);let j={};try{j=await r.json()}catch(e){}
+  if(r.status===401){if(!S.loginShown)showLogin();throw new Error(j.error||"login required")}
+  if(!r.ok)throw new Error(j.error||("HTTP "+r.status));return j;
+}
+function toast(m,e){const t=document.createElement("div");t.className="toast"+(e?" err":"");t.textContent=m;document.body.appendChild(t);setTimeout(()=>t.remove(),e?6000:2800)}
+const run=async f=>{try{return await f()}catch(e){toast(e.message,true)}};
+const sv=id=>S.state?.servers.find(s=>s.id===id);
+const SID=()=>enc(S.sel);
+function fmtTime(s){return s?new Date(s*1000).toLocaleString([], {dateStyle:"medium",timeStyle:"short"}):""}
+function ago(s){if(!s)return"never";const d=Math.max(0,Date.now()/1000-s);if(d<60)return"just now";if(d<3600)return Math.floor(d/60)+" min ago";if(d<86400)return Math.floor(d/3600)+" h ago";const n=Math.floor(d/86400);return n+(n===1?" day ago":" days ago")}
+function dur(sec){sec=Math.max(0,Math.floor(sec));const h=Math.floor(sec/3600),m=Math.floor(sec%3600/60);return h?`${h}h ${m}m`:`${m}m`}
+function gb(mb){return (mb/1024).toFixed(mb%1024?1:0)+" GB"}
+const LOADER={vanilla:"Vanilla",plugins:"Paper/Spigot",fabric:"Fabric",forge:"Forge",neoforge:"NeoForge",quilt:"Quilt","":"Unknown"};
+const sw=(id,on,attrs="")=>`<label class="sw"><input type="checkbox" ${id?`id="${id}"`:""} ${on?"checked":""} ${attrs}><span></span></label>`;
+function modal(html,mount){const bg=document.createElement("div");bg.className="modal-bg";bg.innerHTML=`<div class="modal">${html}</div>`;document.body.appendChild(bg);
+  bg.addEventListener("mousedown",e=>{if(e.target===bg)bg.remove()});const close=()=>bg.remove();mount&&mount(bg.firstChild,close);return close}
+function confirmBox(t,txt,ok){return new Promise(r=>modal(`<h2>${esc(t)}</h2><div class="dim">${txt}</div><div class="actions"><button data-x>Cancel</button><button class="silver" data-ok>${esc(ok||"OK")}</button></div>`,(m,c)=>{m.querySelector("[data-x]").onclick=()=>{c();r(false)};m.querySelector("[data-ok]").onclick=()=>{c();r(true)}}))}
+
+/* ---------------------------------------------------------------- login */
+function showLogin(){
+  S.loginShown=true;
+  $("#root").innerHTML=`<div style="max-width:340px;margin:14vh auto;padding:24px" class="card"><div class="brand" style="padding:0 0 18px"><img src="/logo.png?v=3"><div class="bt"><b>SERVER</b><i>SMITHY</i></div></div>
+   <div class="caps" style="margin-bottom:6px">Password</div><input id="pw" type="password" style="width:100%" autofocus>
+   <div class="row" style="margin-top:14px"><button class="silver" id="go">Log in</button><span id="lerr" class="bad"></span></div></div>`;
+  const go=async()=>{try{await api("login",{password:$("#pw").value});location.reload()}catch(e){$("#lerr").textContent=e.message}};
+  $("#go").onclick=go;$("#pw").onkeydown=e=>{if(e.key==="Enter")go()};
+}
+
+/* ---------------------------------------------------------------- shell */
+function shell(){
+  $("#root").innerHTML=`<div class="app" id="app">
+   <aside class="side">
+     <div class="brand"><img src="/logo.png?v=3" alt=""><div class="bt"><b>SERVER</b><i>SMITHY</i></div><button class="col" id="col" title="Collapse">◁|</button></div>
+     <div class="caps lbl">Servers</div>
+     <div class="slist" id="slist"></div>
+     <div class="nav">
+       <button id="nNew">${ICON.plus}<span>New server</span></button>
+       <button data-page="diag" style="margin-top:12px">${ICON.diag}<span>Diagnostics</span></button>
+       <button data-page="backups">${ICON.backup}<span>Backups</span></button>
+       <button data-page="java">${ICON.java}<span>Java</span></button>
+       <button data-page="web">${ICON.web}<span>Web remote</span></button>
+       <button data-page="launchers">${ICON.launch}<span>Launchers</span></button>
+       <button id="nSet">${ICON.gear}<span>Settings</span></button>
+     </div>
+   </aside>
+   <main class="main">
+     <div class="mobile-sel"><select id="msel"></select><select id="mpage"><option value="">Server</option><option value="backups">Backups</option><option value="diag">Diagnostics</option><option value="java">Java</option><option value="web">Web remote</option><option value="launchers">Launchers</option></select><button id="mset">⚙</button><button id="mnew">+</button></div>
+     <div id="head" class="head"></div>
+     <div id="body" class="body"></div>
+   </main></div>`;
+  $("#nNew").onclick=newServer;$("#mnew").onclick=newServer;
+  $("#col").onclick=()=>{S.collapsed=!S.collapsed;$("#app").classList.toggle("collapsed",S.collapsed)};
+  $$(".nav [data-page]").forEach(b=>b.onclick=()=>openPage(b.dataset.page));
+  $("#nSet").onclick=e=>settingsMenu(e.currentTarget);
+  $("#msel").onchange=e=>select(e.target.value);
+  $("#mpage").onchange=e=>e.target.value?openPage(e.target.value):select(S.sel);
+  $("#mset").onclick=e=>settingsMenu(e.currentTarget);
+}
+function renderList(){
+  const st=S.state;if(!st)return;
+  $("#slist").innerHTML=st.servers.length?st.servers.map(s=>`<div class="sitem ${s.id===S.sel&&!S.page?"sel":""}" data-id="${esc(s.id)}" title="${esc(s.name)}">
+    <div class="av">${esc((s.name||"?").trim()[0].toUpperCase())}<span class="st ${s.status}"></span></div>
+    <div class="nm"><b>${esc(s.name)}</b><small>${s.status==="running"?`Running · ${s.online.length} online`:s.status[0].toUpperCase()+s.status.slice(1)}</small></div></div>`).join("")
+    :`<div class="faint" style="padding:10px 12px">No servers yet.</div>`;
+  $$("#slist .sitem").forEach(e=>e.onclick=()=>select(e.dataset.id));
+  $$(".nav [data-page]").forEach(b=>b.classList.toggle("on",S.page===b.dataset.page));
+  $("#msel").innerHTML=st.servers.map(s=>`<option value="${esc(s.id)}" ${s.id===S.sel?"selected":""}>${s.status==="running"?"● ":"○ "}${esc(s.name)}</option>`).join("");
+}
+async function refreshState(){
+  try{S.state=await api("state")}catch(e){return}
+  if(!S.sel&&S.state.servers.length){select(S.state.servers[0].id);return}
+  if(S.sel&&!sv(S.sel))S.sel=S.state.servers[0]?.id||null;
+  renderList();if(!S.page)renderHead();
+}
+function select(id){
+  if(S.sel!==id){S.sel=id;S.seq=0;S.lines=[];S.players=null;S.psel=null;S.dat=null;S.info=null;S.quick=null;S.msFile=null;S.msText=null}
+  S.page=null;renderList();
+  loadInfo().then(()=>{renderHead();renderTab()});
+}
+async function loadInfo(){if(S.sel)try{S.info=await api(`s/${SID()}/info`)}catch(e){}}
+function renderHead(){
+  const s=sv(S.sel);if(!s||S.page){return}
+  const st=s.status,running=["running","starting","stopping"].includes(st);
+  const up=st==="running"&&s.started_at?dur(Date.now()/1000-s.started_at):"-";
+  const nr=s.next_restart?dur(s.next_restart-Date.now()/1000):"-";
+  $("#head").innerHTML=`<div class="hrow"><div class="av big">${esc(s.name.trim()[0].toUpperCase())}</div>
+    <div style="min-width:0"><h1>${esc(s.name)}</h1><div class="sub">${esc(LOADER[s.loader]||s.loader)} · Minecraft ${esc(s.mc_version||"?")} · ${gb(s.max_ram_mb)} max RAM</div></div>
+    <div class="hbtns">
+      ${running?`<button id="bStop" ${st==="stopping"?"disabled":""}>■&nbsp; Stop</button>`:`<button class="silver" id="bStart" ${st==="installing"?"disabled":""}>▶&nbsp; Start</button>`}
+      <button id="bCancel" ${st==="starting"||st==="stopping"?"":"disabled"} title="Force close">■&nbsp; Cancel</button>
+      <button id="bRe" ${st==="running"?"":"disabled"}>↻&nbsp; Restart</button>
+      <button class="dots" id="bMore">···</button>
+      <button class="playtab" id="bPlay" title="Play">▸ PLAY</button>
+    </div></div>
+    <div class="stats">
+      <div class="stat"><div class="caps">Status</div><div class="v"><span class="d ${st}"></span>${s.sleeping?"Sleeping":st[0].toUpperCase()+st.slice(1)}</div></div>
+      <div class="stat"><div class="caps">Uptime</div><div class="v">${up}</div></div>
+      <div class="stat"><div class="caps">Players</div><div class="v">${running?s.online.length:"-"}</div></div>
+      <div class="stat"><div class="caps">Memory</div><div class="v">${running&&s.mem_mb?`${(s.mem_mb/1024).toFixed(1)} / ${gb(s.max_ram_mb)}`:"-"}</div></div>
+      <div class="stat"><div class="caps">Port</div><div class="v">${s.port}</div></div>
+      <div class="stat"><div class="caps">Next restart</div><div class="v">${nr}</div></div>
+    </div>
+    <div class="tabs">${[["console","Console"],["launch","Launch & RAM"],["restarts","Restarts"],["mods","Mods"],["modset","Mod Settings"],["rules","Game Rules"],["players","Players"],["settings","Settings"],["spawns","Spawns"]].map(([k,l])=>`<button class="tab ${S.tab===k?"on":""}" data-t="${k}">${l}</button>`).join("")}</div>`;
+  $$("#head .tab").forEach(b=>b.onclick=()=>{if(S.tab==="modset"&&S.msDirty&&!confirm("Discard unsaved changes to "+S.msFile+"?"))return;S.msDirty=false;S.tab=b.dataset.t;renderHead();renderTab()});
+  const b=(id,f)=>{const e=$("#"+id);if(e)e.onclick=f};
+  b("bStart",startServer);b("bStop",()=>run(async()=>{await api(`s/${SID()}/stop`,{});refreshState()}));
+  b("bRe",()=>run(async()=>{await api(`s/${SID()}/restart`,{});refreshState()}));
+  b("bCancel",async()=>{if(await confirmBox("Force close?","The server is closed right away. The world may lose its last few minutes.","Force close"))run(()=>api(`s/${SID()}/kill`,{}))});
+  b("bMore",e=>moreMenu(e.currentTarget));
+  b("bPlay",playDrawer);
+}
+function moreMenu(btn){
+  $$(".menu").forEach(m=>m.remove());
+  const r=btn.getBoundingClientRect();const m=document.createElement("div");m.className="menu";m.style.top=(r.bottom+6)+"px";m.style.left=(r.right-200)+"px";
+  m.innerHTML=`<button data-a="folder">Open server folder</button><button data-a="mods">Open mods folder</button><button data-a="backups">Open backups folder</button><button data-a="kill" class="danger">Force close</button>`;
+  document.body.appendChild(m);
+  const off=e=>{if(!m.contains(e.target)){m.remove();document.removeEventListener("mousedown",off)}};setTimeout(()=>document.addEventListener("mousedown",off));
+  m.onclick=async e=>{const a=e.target.dataset.a;m.remove();if(!a)return;
+    if(a==="kill"){if(await confirmBox("Force close?","The world may lose its last few minutes.","Force close"))run(()=>api(`s/${SID()}/kill`,{}));return}
+    run(()=>api(`s/${SID()}/open-folder`,{which:a==="folder"?"server":a}))};
+}
+async function startServer(){
+  try{await api(`s/${SID()}/start`,{});S.tab="console";renderHead();renderTab();refreshState()}
+  catch(e){if(e.message==="EULA_NEEDED"){if(await confirmBox("Accept the Minecraft EULA?",`Minecraft servers need you to accept Mojang's <a href="https://aka.ms/MinecraftEULA" target="_blank">EULA</a>.`,"I accept")){await run(()=>api(`s/${SID()}/eula`,{}));startServer()}}else toast(e.message,true)}
+}
+function renderTab(){
+  const body=$("#body");body.className="body"+(["console","players","modset"].includes(S.tab)?" fill":"");
+  if(!S.sel){body.innerHTML=`<div class="empty">Click <b>New server</b> to make your first server.</div>`;return}
+  ({console:tabConsole,launch:tabLaunch,restarts:tabRestarts,mods:tabMods,modset:tabModSet,rules:tabRules,players:tabPlayers,settings:tabSettings,spawns:tabSpawns})[S.tab]();
+}
+
+/* ---------------------------------------------------------------- console */
+function lineClass(l){
+  if(l.startsWith("[Server Smithy]"))return"s";
+  if(l.startsWith("> "))return"c";
+  if(/\/(ERROR|FATAL)\]|\bERROR\]|Exception|^\s+at /.test(l))return"e";
+  if(/\/WARN\]|\bWARN\]/.test(l))return"w";
+  if(/joined the game|left the game|]: <[^>]+> |\[Server\] /.test(l))return"j";
+  return"";
+}
+function visible(l,c){
+  if(S.filter==="warn"&&c!=="w")return false;
+  if(S.filter==="err"&&c!=="e")return false;
+  if(S.filter==="chat"&&c!=="j")return false;
+  if(S.search&&!l.toLowerCase().includes(S.search))return false;
+  return true;
+}
+const lineHtml=l=>{const c=lineClass(l);return`<div class="${c}${visible(l,c)?"":" h"}">${esc(l)}</div>`};
+function tabConsole(){
+  $("#body").innerHTML=`<div class="ctool">
+     <div class="seg">${[["all","All"],["warn","Warnings"],["err","Errors"],["chat","Chat & players"]].map(([k,l])=>`<button data-f="${k}" class="${S.filter===k?"on":""}">${l}</button>`).join("")}</div>
+     <input id="lsearch" placeholder="Search the log" value="${esc(S.search)}" style="width:210px">
+     <label class="chk">${sw("follow",S.follow)} Follow</label>
+     <button class="ghost" id="ccopy">⧉ Copy</button><button class="ghost" id="cclear">✕ Clear view</button>
+     <span class="spacer"></span><button class="ghost" id="tgl">${S.drawer?"":"Commands ◂"}</button></div>
+   <div class="cwrap"><div class="out" id="out"></div>
+     <div class="drawer ${S.drawer?"":"closed"}" id="drawer"></div></div>
+   <div class="qa" id="qa"></div>
+   <div class="cin"><span class="sl">/</span><input id="cmd" placeholder="Type a command and press Enter  -  e.g.  say hello,  op Steve,  time set day" autocomplete="off"><button class="silver" id="send">➤ Send</button></div>`;
+  const out=$("#out");out.innerHTML=S.lines.map(lineHtml).join("");out.scrollTop=out.scrollHeight;
+  $$("[data-f]").forEach(b=>b.onclick=()=>{S.filter=b.dataset.f;tabConsole()});
+  $("#lsearch").oninput=e=>{S.search=e.target.value.toLowerCase();$$("#out>div").forEach((d,i)=>{const l=S.lines[i];if(l!==undefined)d.classList.toggle("h",!visible(l,lineClass(l)))})};
+  $("#follow").onchange=e=>{S.follow=e.target.checked;if(S.follow)out.scrollTop=out.scrollHeight};
+  $("#ccopy").onclick=()=>{const t=S.lines.filter(l=>visible(l,lineClass(l))).join("\n");navigator.clipboard?.writeText(t).then(()=>toast("Copied"),()=>toast("Couldn't copy",true))};
+  $("#cclear").onclick=()=>{S.lines=[];out.innerHTML=""};
+  $("#tgl").onclick=()=>{S.drawer=true;tabConsole()};
+  const send=()=>{const c=$("#cmd").value.trim().replace(/^\//,"");if(!c)return;S.hist.unshift(c);S.hi=-1;$("#cmd").value="";run(()=>api(`s/${SID()}/command`,{cmd:c}))};
+  $("#send").onclick=send;
+  const sug=attachSuggest($("#cmd"),"cmd",$(".cin"));
+  $("#cmd").onkeydown=e=>{if(e.key==="Enter")sug.close();if(e.key==="Enter")send();else if(e.key==="ArrowUp"){S.hi=Math.min(S.hi+1,S.hist.length-1);if(S.hist[S.hi])$("#cmd").value=S.hist[S.hi];e.preventDefault()}else if(e.key==="ArrowDown"){S.hi=Math.max(S.hi-1,-1);$("#cmd").value=S.hi<0?"":S.hist[S.hi];e.preventDefault()}};
+  renderDrawer();renderQuick();
+}
+async function renderQuick(){
+  if(!S.quick)S.quick=await run(()=>api(`s/${SID()}/quick`))||[];
+  const q=$("#qa");if(!q)return;
+  q.innerHTML=S.quick.map((a,i)=>`<button data-q="${i}" title="${esc(a.steps)}">${esc(a.label)}</button>`).join("");
+  q.style.display=S.quick.length?"":"none";
+  $$("[data-q]",q).forEach(b=>b.onclick=()=>run(async()=>{await api(`s/${SID()}/quick`,{line:S.quick[+b.dataset.q].line});toast(S.quick[+b.dataset.q].label)}));
+}
+async function pollConsole(){
+  if(!S.sel)return;
+  try{
+    const r=await api(`s/${SID()}/console?since=${S.seq}`);
+    if(r.seq<S.seq){S.seq=0;S.lines=[];return}
+    S.seq=r.seq;
+    if(r.lines.length){
+      S.lines.push(...r.lines);let cut=0;if(S.lines.length>4000){cut=S.lines.length-4000;S.lines.splice(0,cut)}
+      const out=$("#out");
+      if(out&&S.tab==="console"&&!S.page){
+        out.insertAdjacentHTML("beforeend",r.lines.map(lineHtml).join(""));
+        for(let i=0;i<cut&&out.firstChild;i++)out.firstChild.remove();
+        if(S.follow)out.scrollTop=out.scrollHeight;
+      }
+    }
+    const s=sv(S.sel);if(s&&(s.status!==r.status||s.online.length!==r.online.length)){s.status=r.status;s.online=r.online;renderList();if(!S.page)renderHead()}
+  }catch(e){}
+}
+async function renderDrawer(){
+  const d=$("#drawer");if(!d||!S.drawer)return;
+  if(!S.cmds)S.cmds=await run(()=>api("commands"))||[];
+  d.innerHTML=`<div class="row"><span class="mich" style="font-size:13px;letter-spacing:.06em">COMMANDS</span><span class="spacer"></span><button class="ghost small" id="dhide">Hide ▸</button></div>
+    <input id="csearch" placeholder="Search commands" style="margin-top:10px">
+    <div class="dl" id="dl"></div><div id="cform"></div>
+    <button class="ghost" id="addc" style="margin:6px auto 2px">+ Add your own command</button>`;
+  const list=q=>{const groups={};S.cmds.forEach((c,i)=>{if(q&&!(c.name+" "+c.template).toLowerCase().includes(q))return;(groups[c.group]=groups[c.group]||[]).push([c,i])});
+    $("#dl").innerHTML=Object.entries(groups).map(([g,l])=>`<div class="caps" style="margin:10px 8px 4px">${esc(g)}</div>`+l.map(([c,i])=>`<div class="cmd" data-i="${i}"><div>${esc(c.name)}</div><div class="t">/${esc(c.template)}</div></div>`).join("")).join("")||`<div class="faint" style="padding:10px">No matches</div>`;
+    $$("#dl .cmd").forEach(e=>e.onclick=()=>cmdForm(S.cmds[+e.dataset.i]))};
+  list("");$("#csearch").oninput=e=>list(e.target.value.toLowerCase());
+  $("#dhide").onclick=()=>{S.drawer=false;tabConsole()};$("#addc").onclick=addCustomCommand;
+}
+function cmdForm(c){
+  const params=[...new Set((c.template.match(/\{(\w+)\}/g)||[]).map(x=>x.slice(1,-1)))];
+  if(!params.length){S.hist.unshift(c.template);run(()=>api(`s/${SID()}/command`,{cmd:c.template}));return}
+  const online=sv(S.sel)?.online||[];
+  const input=p=>{
+    if((p==="player"||p==="target")&&online.length)return`<select data-p="${p}">${online.map(n=>`<option>${esc(n)}</option>`).join("")}</select>`;
+    if(p==="mode")return`<select data-p="${p}"><option>survival</option><option>creative</option><option>adventure</option><option>spectator</option></select>`;
+    if(p==="difficulty")return`<select data-p="${p}"><option>peaceful</option><option>easy</option><option selected>normal</option><option>hard</option></select>`;
+    if(["item","block","effect","enchantment","entity","rule"].includes(p))return`<div class="fieldwrap"><input data-p="${p}" data-k="${p==="rule"?"gamerule":p}" placeholder="search ${p==="rule"?"game rules":p+"s"}…" style="width:100%" autocomplete="off"></div>`;
+    if(p==="player"||p==="target")return`<div class="fieldwrap"><input data-p="${p}" data-k="${p}" placeholder="player name" style="width:100%" autocomplete="off"></div>`;
+    return`<input data-p="${p}" placeholder="${p}">`};
+  $("#cform").innerHTML=`<div class="cmdform"><b style="font-weight:500">${esc(c.name)}</b>${c.desc?`<div class="help">${esc(c.desc)}</div>`:""}
+   ${params.map(p=>`<div class="caps">${esc(p)}</div>${input(p)}`).join("")}
+   <div class="row"><button class="silver" id="crun">Run</button><button id="cput">Put in box</button>${c.custom?`<button class="danger small" id="cdel">Delete</button>`:""}<button class="ghost small" id="cx">Close</button></div></div>`;
+  $$("#cform input[data-k]").forEach(i=>attachSuggest(i,i.dataset.k));
+  const build=()=>{let t=c.template;$$("#cform [data-p]").forEach(e=>{t=t.split("{"+e.dataset.p+"}").join(e.value.trim())});return t.replace(/\s+/g," ").trim()};
+  $("#crun").onclick=()=>{const t=build();S.hist.unshift(t);run(()=>api(`s/${SID()}/command`,{cmd:t}))};
+  $("#cput").onclick=()=>{$("#cmd").value=build();$("#cmd").focus()};
+  $("#cx").onclick=()=>$("#cform").innerHTML="";
+  if(c.custom)$("#cdel").onclick=()=>{const mine=S.cmds.filter(x=>x.custom&&x!==c).map(({name,template,desc})=>({name,template,desc}));run(async()=>{await api("commands",{custom:mine});S.cmds=null;renderDrawer()})};
+}
+function addCustomCommand(){
+  modal(`<h2>Add your own command</h2><div class="form"><label>Name</label><input id="cn" placeholder="Heal everyone"><label>Command</label><input id="ct" placeholder="effect give @a minecraft:instant_health 1 10" style="font-family:var(--mono)"><label>Description</label><input id="cd" placeholder="optional"></div>
+   <div class="help" style="margin-top:8px">Use {player}, {item}, {count} or any {word} for fill-in blanks.</div>
+   <div class="actions"><button data-x>Cancel</button><button class="silver" data-ok>Save</button></div>`,(m,close)=>{
+    m.querySelector("[data-x]").onclick=close;
+    m.querySelector("[data-ok]").onclick=()=>run(async()=>{const n=$("#cn").value.trim(),t=$("#ct").value.trim().replace(/^\//,"");if(!n||!t)throw new Error("Fill in a name and command");
+      const mine=S.cmds.filter(x=>x.custom).map(({name,template,desc})=>({name,template,desc}));mine.push({name:n,template:t,desc:$("#cd").value.trim()});
+      await api("commands",{custom:mine});S.cmds=null;close();renderDrawer();toast("Command saved")});
+  });
+}
+
+
+/* ---------------------------------------------------------------- command dropdowns */
+const REG={};
+async function registry(){
+  const c=REG[S.sel];if(c&&!c.building)return c;
+  if(c&&c.building&&Date.now()-c.at<2000)return c;
+  try{const r=await api(`s/${SID()}/registry`);r.at=Date.now();REG[S.sel]=r;if(r.building)setTimeout(()=>{if(S.sugInput)S.sugInput.dispatchEvent(new Event("input"))},2500);return r}catch(e){return{building:true,at:Date.now()}}
+}
+const GAMERULE_NAMES=["keepInventory","doDaylightCycle","doWeatherCycle","doMobSpawning","mobGriefing","doFireTick","doMobLoot","doTileDrops","naturalRegeneration","doInsomnia","doImmediateRespawn","drowningDamage","fallDamage","fireDamage","freezeDamage","doPatrolSpawning","doTraderSpawning","announceAdvancements","showDeathMessages","commandBlockOutput","sendCommandFeedback","logAdminCommands","reducedDebugInfo","spectatorsGenerateChunks","disableElytraMovementCheck","forgiveDeadPlayers","universalAnger","randomTickSpeed","spawnRadius","maxEntityCramming","playersSleepingPercentage","maxCommandChainLength","doEntityDrops","doLimitedCrafting","disableRaids","doWardenSpawning","blockExplosionDropDecay","mobExplosionDropDecay","tntExplosionDropDecay","snowAccumulationHeight","waterSourceConversion","lavaSourceConversion","globalSoundEvents","doVinesSpread","enderPearlsVanishOnDeath","spawnChunkRadius"];
+function grammar(){
+  const modern=(()=>{const m=(sv(S.sel)?.mc_version||"1.20").split(".");return +m[1]>=13})();
+  const ex={add:["player","amount",["levels","points"]],set:["player","amount",["levels","points"]],query:["player",["levels","points"]]};
+  return {
+    give:["player","item","count"],clear:["player","item","count"],
+    effect:modern?{give:["player","effect","seconds","amplifier",["true","false"]],clear:["player","effect"]}:["player","effect","seconds","amplifier"],
+    enchant:["player","enchantment","level"],summon:["entity","x","y","z"],kill:["target"],
+    tp:["player","destination"],teleport:["player","destination"],
+    gamemode:["mode","player"],defaultgamemode:["mode"],weather:[["clear","rain","thunder"],"duration"],
+    time:{set:[["day","night","noon","midnight"]],add:["amount"],query:[["daytime","gametime","day"]]},
+    difficulty:[["peaceful","easy","normal","hard"]],gamerule:["gamerule","value"],
+    op:["player"],deop:["player"],kick:["player","reason…"],ban:["player","reason…"],pardon:["player"],"ban-ip":["player"],"pardon-ip":["ip"],
+    whitelist:{add:["player"],remove:["player"],on:[],off:[],list:[],reload:[]},
+    setblock:["x","y","z","block"],fill:["x1","y1","z1","x2","y2","z2","block"],
+    experience:ex,xp:modern?ex:["amount","player"],
+    say:["message…"],tell:["player","message…"],msg:["player","message…"],w:["player","message…"],me:["message…"],tellraw:["player","json…"],
+    spawnpoint:["player","x","y","z"],setworldspawn:["x","y","z"],
+    "save-all":[["flush"]],"save-on":[],"save-off":[],stop:[],list:[],seed:[],reload:[],
+    forge:{tps:[],entity:[],generate:[],track:[]},tps:[],help:[],
+    worldborder:{set:["size","seconds"],center:["x","z"],add:["size"],get:[]},
+    attribute:["player","attribute","get"],locate:{structure:["structure"],biome:["biome"]}
+  };
+}
+function playersKind(withE){const on=sv(S.sel)?.online||[];return on.map(n=>[n,"online player"]).concat([["@a","all players"],["@p","nearest player"],["@r","random player"],["@s","yourself"]],withE?[["@e","all entities"]]:[])}
+async function kindList(kind){
+  if(Array.isArray(kind))return kind.map(k=>[k,""]);
+  switch(kind){
+    case"player":return playersKind(false);
+    case"target":return playersKind(true);
+    case"destination":return playersKind(false).concat([["~ ~ ~","coordinates (x y z)"]]);
+    case"mode":return["survival","creative","adventure","spectator"].map(m=>[m,""]);
+    case"gamerule":return GAMERULE_NAMES.map(g=>[g,""]);
+    case"x":case"y":case"z":case"x1":case"y1":case"z1":case"x2":case"y2":case"z2":return[["~","your/their position"]];
+    case"item":case"block":case"effect":case"enchantment":case"entity":{
+      const r=await registry();if(r.building)return null;
+      return r[{item:"items",block:"blocks",effect:"effects",enchantment:"enchantments",entity:"entities"}[kind]]||[];
+    }
+  }
+  return[];
+}
+// Work out what the last word of a command line is, and what goes there.
+function analyze(text){
+  const G=grammar();
+  const toks=text.replace(/^\//,"").split(" ");
+  const cur=toks[toks.length-1];
+  if(toks.length===1)return{kind:Object.keys(G).sort(),cur,usage:"",pos:-1,cmdNames:true};
+  let spec=G[toks[0].toLowerCase()],path=[toks[0]],i=1;
+  if(spec===undefined)return null;
+  while(spec&&!Array.isArray(spec)){
+    if(i===toks.length-1)return{kind:Object.keys(spec),cur,usage:"/"+path.join(" ")+" <"+Object.keys(spec).join("|")+">",pos:-1};
+    spec=spec[toks[i].toLowerCase()];path.push(toks[i]);i++;
+  }
+  if(!spec)return null;
+  const argi=toks.length-1-i;
+  const names=spec.map(k=>Array.isArray(k)?k.join("|"):k);
+  const usage="/"+path.join(" ")+" "+names.map((n,j)=>j===argi?`<b>&lt;${esc(n)}&gt;</b>`:`&lt;${esc(n)}&gt;`).join(" ");
+  if(argi>=spec.length){const last=spec[spec.length-1];if(typeof last==="string"&&last.endsWith("…"))return{kind:[],cur,usage,pos:spec.length-1};return{kind:[],cur,usage,pos:argi}}
+  if(spec.slice(0,argi).some(k=>typeof k==="string"&&k.endsWith("…")))return{kind:[],cur,usage,pos:argi};
+  return{kind:spec[argi],cur,usage,pos:argi};
+}
+function rank(list,q,max){
+  q=q.toLowerCase();const out=[];
+  for(const [id,name] of list){
+    const l=id.toLowerCase(),short=l.includes(":")?l.split(":")[1]:l,n=(name||"").toLowerCase();
+    let sc;
+    if(!q)sc=short===l?1:2;
+    else if(l===q||short===q)sc=0;else if(short.startsWith(q)||l.startsWith(q))sc=1;else if(n.startsWith(q))sc=2;else if(short.includes(q)||n.includes(q)||l.includes(q))sc=3;else continue;
+    if(!q)sc=0;
+    out.push([sc,id,name]);
+  }
+  if(q)out.sort((a,b)=>a[0]-b[0]||a[1].localeCompare(b[1]));
+  return{total:out.length,list:out.slice(0,max)};
+}
+// Attach a dropdown to an input. mode "cmd" = whole command line; otherwise a fixed kind.
+function attachSuggest(input,mode,host){
+  let box=null,items=[],sel=-1,lastKey="";
+  const close=()=>{if(box){box.remove();box=null}items=[];sel=-1};
+  const pick=i=>{
+    const it=items[i];if(!it)return;
+    if(mode==="cmd"){const v=input.value;const cut=v.lastIndexOf(" ");input.value=(cut<0?(v.startsWith("/")?"/":""):v.slice(0,cut+1))+it[1]+" "}
+    else input.value=it[1];
+    close();input.focus();if(mode==="cmd")update();
+  };
+  const render=(head,foot)=>{
+    if(!box){box=document.createElement("div");box.className="sugg";(host||input.parentElement).appendChild(box)}
+    box.innerHTML=(head?`<div class="sh">${head}</div>`:"")+`<div class="sl">${items.map((it,i)=>`<div class="si ${i===sel?"on":""}" data-i="${i}"><span>${esc(it[2]||it[1])}</span>${it[2]&&it[2]!==it[1]?`<span class="id">${esc(it[1])}</span>`:""}</div>`).join("")}</div>`+(foot?`<div class="sf">${foot}</div>`:"");
+    box.querySelectorAll(".si").forEach(e=>e.onmousedown=ev=>{ev.preventDefault();pick(+e.dataset.i)});
+    const on=box.querySelector(".si.on");if(on)on.scrollIntoView({block:"nearest"});
+  };
+  const update=async()=>{
+    S.sugInput=input;
+    let kind,cur,usage="";
+    if(mode==="cmd"){const a=analyze(input.value);if(!a||!input.value.trim()&&!input.value.startsWith("/")){close();return}kind=a.kind;cur=a.cur;usage=a.usage}
+    else{kind=mode;cur=input.value.trim()}
+    const key=JSON.stringify([kind,cur,usage]);if(key===lastKey&&box)return;lastKey=key;
+    const list=await kindList(kind);
+    if(list===null){items=[];render(usage,"Reading the game and mod files for the item list… (first time only)");return}
+    const r=rank(list,cur,80);items=r.list;sel=-1;
+    if(!items.length&&!usage){close();return}
+    const foot=items.length?(r.total>items.length?`${r.total} matches - keep typing to narrow it down · Tab to pick`:"↑↓ to choose · Tab to pick"):"";
+    render(usage,foot);
+  };
+  input.addEventListener("input",update);
+  input.addEventListener("focus",()=>{if(mode!=="cmd"||input.value)update()});
+  input.addEventListener("blur",()=>setTimeout(close,120));
+  input.addEventListener("keydown",e=>{
+    if(!box||!items.length){if(e.key==="Escape")close();return}
+    if(e.key==="ArrowDown"){sel=Math.min(sel+1,items.length-1);render(box.querySelector(".sh")?.innerHTML,box.querySelector(".sf")?.innerHTML);e.preventDefault();e.stopImmediatePropagation()}
+    else if(e.key==="ArrowUp"){if(sel<=0){sel=-1;close();return}sel--;render(box.querySelector(".sh")?.innerHTML,box.querySelector(".sf")?.innerHTML);e.preventDefault();e.stopImmediatePropagation()}
+    else if(e.key==="Tab"){pick(sel<0?0:sel);e.preventDefault();e.stopImmediatePropagation()}
+    else if(e.key==="Enter"&&sel>=0){pick(sel);e.preventDefault();e.stopImmediatePropagation()}
+    else if(e.key==="Escape"){close();e.stopImmediatePropagation()}
+  },true);
+  return{close};
+}
+
+/* ---------------------------------------------------------------- launch & ram */
+const PERF="-XX:+UseG1GC -XX:+ParallelRefProcEnabled -XX:MaxGCPauseMillis=200 -XX:+UnlockExperimentalVMOptions -XX:+DisableExplicitGC -XX:+AlwaysPreTouch -XX:G1NewSizePercent=30 -XX:G1MaxNewSizePercent=40 -XX:G1HeapRegionSize=8M -XX:G1ReservePercent=20 -XX:G1HeapWastePercent=5 -XX:G1MixedGCCountTarget=4 -XX:InitiatingHeapOccupancyPercent=15 -XX:G1MixedGCLiveThresholdPercent=90 -XX:SurvivorRatio=32 -XX:+PerfDisableSharedMem -XX:MaxTenuringThreshold=1";
+async function tabLaunch(){
+  await loadInfo();if(S.tab!=="launch")return;
+  const i=S.info,p=i.profile,det=i.detect||{};
+  const kind=LOADER[det.loader]||det.loader||"nothing recognised yet";
+  const jars=i.jars||[],scripts=i.scripts||[];
+  $("#body").innerHTML=`<div class="card"><div class="form">
+   <label>Name:</label><input id="lname" value="${esc(p.name)}" style="max-width:310px">
+   <label>Server folder:</label><div class="row"><input value="${esc(i.dir)}" readonly style="flex:1;min-width:240px"><button id="ofold">Open folder</button></div>
+   <span></span><div class="dim">Looks like: <b style="color:var(--text)">${esc(kind)}</b>${det.modpack?` · modpack ${esc(det.modpack.loader)} ${esc(det.modpack.loader_version)} for ${esc(det.modpack.mc_version)}`:""}</div>
+   <label>How to launch:</label><select id="llt" style="max-width:340px">
+      <option value="auto" ${p.launch_type==="auto"?"selected":""}>Auto (pick for me)</option>
+      <option value="jar" ${p.launch_type==="jar"?"selected":""}>Server .jar file</option>
+      <option value="forge_args" ${p.launch_type==="forge_args"?"selected":""}>Forge / NeoForge (1.17+) args file</option>
+      <option value="script" ${p.launch_type==="script"?"selected":""}>Start script (.bat)</option></select>
+   <label>Server .jar:</label><div class="row"><select id="ljar" style="width:300px"><option value="">(auto)</option>${jars.map(j=>`<option ${p.launch_type!=="script"&&p.jar===j?"selected":""}>${esc(j)}</option>`).join("")}</select><button id="redet">Rescan</button><button id="addjar">Add server .jar…</button><input type="file" id="jarfile" accept=".jar" style="display:none"><button id="instl">Install mod loader…</button></div>
+   <label>Start script:</label><select id="lscript" style="width:160px"><option value=""></option>${scripts.map(j=>`<option ${p.launch_type==="script"&&p.jar===j?"selected":""}>${esc(j)}</option>`).join("")}</select>
+   <label>Minecraft version:</label><div class="row"><input id="lmc" value="${esc(p.mc_version)}" style="width:110px"><button id="detect">Detect</button><span class="dim">e.g. 1.12.2, 1.20.1, 1.21.1 - used to pick the right Java</span></div>
+   <label>Java:</label><div class="row"><select id="ljava" style="width:340px"><option value="auto">Auto (pick the right Java for the Minecraft version)</option>${p.java&&p.java!=="auto"?`<option selected value="${esc(p.java)}">${esc(p.java)}</option>`:""}</select><button id="fjava">Java versions…</button></div>
+   <span></span><div class="warn" id="jnote">${i.java_needed?`Minecraft ${esc(p.mc_version)} needs Java ${i.java_needed}.`:""}</div>
+   <label>RAM (GB):</label><div class="row"><span class="dim">Minimum</span><input id="lmin" type="number" step="0.5" min="0.5" value="${p.min_ram_mb/1024}"><span class="dim">Maximum</span><input id="lmax" type="number" step="0.5" min="1" value="${p.max_ram_mb/1024}"></div>
+   <span></span><div class="dim" style="font-size:13px">Rough guide: vanilla/Paper 2-4 GB · light modpacks 4-6 GB · big modpacks (ATM, RLCraft, etc.) 6-10 GB.<br>Leave at least 3-4 GB for Windows. Giving way too much can make lag spikes worse, not better.</div>
+   <label>Extra Java args:</label><div class="row"><input id="ljvm" value="${esc(p.jvm_args)}" style="flex:1;min-width:240px;font-family:var(--mono);font-size:12.5px"><button id="perf">Use performance flags</button></div>
+   <label>Server args:</label><input id="lsa" value="${esc(p.server_args)}" style="max-width:310px;font-family:var(--mono)">
+   <label>Port:</label><div class="row"><input id="lport" type="number" value="${i.port}"><span class="dim">${(()=>{const sh=i.used_ports.filter(u=>u.port===i.port);return (sh.length?`Shared with ${sh.map(u=>esc(u.name)).join(", ")} - only one can run at a time. `:"")+(i.used_ports.length?"Other servers: "+i.used_ports.map(u=>`${u.port} (${esc(u.name)})`).join(", "):"")})()}</span></div>
+   <label>Options:</label><div class="row" style="gap:20px"><label class="chk">${sw("lsw",p.start_with_app)} Start when Server Smithy opens</label><label class="chk">${sw("ltp",p.teleport_commands)} Player teleport commands</label></div>
+   <label>Power saving:</label><div><div class="row"><label class="chk">${sw("lsl",p.sleep&&p.sleep.enabled)} Sleep when nobody's online for</label><input id="lslm" type="number" min="1" value="${(p.sleep&&p.sleep.minutes)||15}"> minutes</div>
+     <div class="help" style="margin:4px 0 8px">The server stops to save power and shows as "Sleeping" in players' server lists. Joining wakes it up (takes about a minute).</div>
+     <label class="chk">${sw("llp",p.low_priority)} Low priority (keeps the PC smooth while you play on it)</label></div>
+   <span></span><div class="row"><button class="silver" id="lsave">Save</button><span class="dim" id="lmsg"></span></div>
+  </div></div>`;
+  run(async()=>{const js=await api("javas");const sel=$("#ljava");if(!sel)return;js.forEach(j=>{if(j.path===p.java)return;const o=document.createElement("option");o.value=j.path;o.textContent=`Java ${j.major} - ${j.path}`;sel.appendChild(o)})});
+  $("#ofold").onclick=()=>run(()=>api(`s/${SID()}/open-folder`,{which:"server"}));
+  $("#perf").onclick=()=>{$("#ljvm").value=PERF};
+  $("#fjava").onclick=()=>openPage("java");
+  $("#detect").onclick=()=>run(async()=>{const r=await api(`s/${SID()}/detect`,{});$("#lmc").value=r.profile.mc_version;toast(r.profile.mc_version?"Detected "+r.profile.mc_version:"Couldn't tell - type it in")});
+  $("#redet").onclick=()=>{loadInfo().then(tabLaunch)};
+  $("#lsave").onclick=()=>run(async()=>{
+    const lt=$("#llt").value;const jar=lt==="script"?($("#lscript").value||"run.bat"):$("#ljar").value;
+    const body={name:$("#lname").value.trim(),mc_version:$("#lmc").value.trim(),launch_type:lt,jar,java:$("#ljava").value,
+      min_ram_mb:Math.round(+$("#lmin").value*1024),max_ram_mb:Math.round(+$("#lmax").value*1024),jvm_args:$("#ljvm").value.trim(),server_args:$("#lsa").value,
+      start_with_app:$("#lsw").checked,teleport_commands:$("#ltp").checked,low_priority:$("#llp").checked,sleep:{enabled:$("#lsl").checked,minutes:+$("#lslm").value||15}};
+    if(+$("#lport").value!==i.port)body.port=+$("#lport").value;
+    await api(`s/${SID()}/profile`,body);toast(sv(S.sel)?.status==="running"?"Saved - restart the server to apply":"Saved");refreshState();loadInfo();
+  });
+  $("#addjar").onclick=()=>$("#jarfile").click();
+  $("#jarfile").onchange=()=>run(async()=>{const f=$("#jarfile").files[0];if(!f)return;toast("Adding "+f.name+"…");
+    const r=await api(`s/${SID()}/upload-jar?name=${enc(f.name)}`,await f.arrayBuffer(),true);const c=r.classified;
+    toast(r.installing?`Running the ${c.kind} - watch the Console`:`Added ${c.kind} server jar${c.mc_version?" for "+c.mc_version:""}`);
+    if(r.installing)S.tab="console";refreshState();renderHead();renderTab()});
+  $("#instl").onclick=()=>installLoader(det.modpack,p);
+}
+function installLoader(mp,p){
+  modal(`<h2>Install a server / mod loader</h2><div class="form">
+   <label>Type</label><select id="il">${["vanilla","paper","purpur","fabric","forge","neoforge"].map(x=>`<option ${((mp&&mp.loader)||p.loader)===x?"selected":""}>${x}</option>`).join("")}</select>
+   <label>Minecraft</label><input id="imc" value="${esc((mp&&mp.mc_version)||p.mc_version)}">
+   <label>Loader version</label><input id="ilv" value="${esc(mp?mp.loader_version:"")}" placeholder="Forge e.g. 47.2.0 · blank = latest Fabric"></div>
+   <div class="help" style="margin-top:10px">Downloads from the official site into this server's folder. Progress shows in the Console.</div>
+   <div class="actions"><button data-x>Cancel</button><button class="silver" data-ok>Install</button></div>`,(m,close)=>{
+    m.querySelector("[data-x]").onclick=close;
+    m.querySelector("[data-ok]").onclick=()=>run(async()=>{await api(`s/${SID()}/install`,{loader:$("#il").value,mc_version:$("#imc").value.trim(),loader_version:$("#ilv").value.trim()});close();S.tab="console";renderHead();renderTab();refreshState()});
+  });
+}
+
+/* ---------------------------------------------------------------- restarts */
+async function tabRestarts(){
+  await loadInfo();if(S.tab!=="restarts")return;
+  const p=S.info.profile,r=p.restart||{};
+  $("#body").innerHTML=`<div class="card"><span class="caps">Crash protection</span>
+    <div class="row"><label class="chk">${sw("rauto",p.auto_restart)} Automatically restart if the server crashes</label></div>
+    <div class="row" style="margin-top:10px">Wait <input id="rdelay" type="number" min="0" value="${p.crash_delay}"> seconds before restarting. Give up after <input id="rmax" type="number" min="1" value="${p.crash_max}"> crashes in 10 minutes.</div>
+    <div class="row" style="margin-top:10px"><label class="chk">${sw("ringame",p.ingame_stop_restart)} Also restart when someone types /stop in-game (handy for ops)</label></div>
+    <div class="help" style="margin-top:8px">Frozen servers: Minecraft's built-in watchdog (max-tick-time on the Settings tab, default 60s) kills a frozen server, and Server Smithy then restarts it like a crash.</div></div>
+   <div class="card"><span class="caps">Scheduled restarts (clears lag / memory leaks, common for modded servers)</span>
+    <div class="row"><label class="chk"><input type="radio" name="rm" value="off" ${r.mode!=="interval"&&r.mode!=="daily"?"checked":""}> No scheduled restarts</label></div>
+    <div class="row" style="margin-top:8px"><label class="chk"><input type="radio" name="rm" value="interval" ${r.mode==="interval"?"checked":""}> Every</label><input id="rhours" type="number" step="0.5" min="0.5" value="${r.interval_hours}"> hours (counted from when the server started)</div>
+    <div class="row" style="margin-top:8px"><label class="chk"><input type="radio" name="rm" value="daily" ${r.mode==="daily"?"checked":""}> Every day at</label><input id="rdaily" value="${esc(r.daily_times)}" style="width:200px"><span class="dim">24-hour times separated by commas, e.g. <b>04:00, 16:00</b></span></div>
+    <div class="row" style="margin-top:12px">Warn players this many seconds before: <input id="rwarn" value="${esc(r.warnings)}" style="width:260px"></div>
+    <div class="row" style="margin-top:8px">Stay offline for <input id="rdown" type="number" min="0" value="${r.downtime_min}"> minutes before starting again <label class="chk" style="margin-left:10px">${sw("rbak",r.backup_while_offline)} Make a backup while it's offline</label></div>
+    <div class="row" style="margin-top:8px">Warning message: <input id="rmsg" value="${esc(r.warn_msg)}" style="flex:1;min-width:300px"></div>
+    <div class="help" style="margin-top:4px">{time} = time left (e.g. "5 minutes"), {down} = minutes it stays offline</div>
+    <div class="row" style="margin-top:8px">If the server hasn't stopped after <input id="rkill" type="number" min="10" value="${p.stop_timeout}"> seconds, force-kill it.</div>
+    <div class="help" style="margin-top:8px">Schedule starts counting once the server is running.${S.info.next_restart?` Next restart: <b style="color:var(--text)">${fmtTime(S.info.next_restart)}</b>.`:""}</div></div>
+   <button class="silver" id="rsave">Save</button>`;
+  $("#rsave").onclick=()=>run(async()=>{
+    await api(`s/${SID()}/profile`,{auto_restart:$("#rauto").checked,crash_delay:+$("#rdelay").value,crash_max:+$("#rmax").value,ingame_stop_restart:$("#ringame").checked,stop_timeout:+$("#rkill").value,
+      restart:{mode:$("input[name=rm]:checked").value,interval_hours:+$("#rhours").value,daily_times:$("#rdaily").value.trim(),warnings:$("#rwarn").value.replace(/\s/g,""),downtime_min:+$("#rdown").value,backup_while_offline:$("#rbak").checked,warn_msg:$("#rmsg").value}});
+    toast("Saved");refreshState();
+  });
+}
+
+/* ---------------------------------------------------------------- mods */
+async function tabMods(){
+  const r=await run(()=>api(`s/${SID()}/mods?folder=${S.modFolder}`));if(!r||S.tab!=="mods")return;
+  const q=S.modSearch.toLowerCase();const list=r.mods.filter(m=>!q||(m.name+m.file).toLowerCase().includes(q));
+  $("#body").innerHTML=`<div class="row"><span>Folder:</span><select id="mfold" style="width:150px">${["mods","plugins","resourcepacks","datapacks"].map(f=>`<option ${S.modFolder===f?"selected":""}>${f}</option>`).join("")}</select>
+     <span style="margin-left:6px">Search:</span><input id="msearch" value="${esc(S.modSearch)}" style="width:230px"><button id="mref">Refresh</button><button id="mopen">Open folder</button></div>
+   <div class="help" style="margin:10px 0">Untick a mod to turn it off - the file is renamed to <b style="color:var(--text)">.jar.disabled</b> so the server skips it (nothing is deleted). Restart the server after changes.<br>Tip: if a modpack server crashes on start, client-only mods (minimaps, shaders, sound/HUD mods) are a common cause - disable them here.</div>
+   <table><tr><th style="width:60px">On</th><th>Mod</th><th>File</th><th style="width:90px">Size</th></tr>
+   ${list.map((m,i)=>`<tr><td style="text-align:center"><input type="checkbox" data-m="${esc(m.file)}" ${m.on?"checked":""}></td><td>${esc(m.name)}</td><td class="dim" style="font-size:13px">${esc(m.file)}</td><td class="dim" style="text-align:right">${esc(m.size)}</td></tr>`).join("")}</table>
+   <div style="margin-top:10px">${r.exists?`${r.mods.length} files · ${r.enabled} on`:`No "${esc(r.folder)}" folder in this server.`}</div>`;
+  $("#mfold").onchange=e=>{S.modFolder=e.target.value;tabMods()};
+  $("#msearch").onchange=e=>{S.modSearch=e.target.value;tabMods()};
+  $("#mref").onclick=tabMods;
+  $("#mopen").onclick=()=>run(()=>api(`s/${SID()}/open-folder`,{which:S.modFolder==="mods"?"mods":"server"}));
+  $$("[data-m]").forEach(c=>c.onchange=()=>run(async()=>{await api(`s/${SID()}/mod-toggle`,{folder:S.modFolder,file:c.dataset.m,on:c.checked});tabMods()}));
+}
+
+/* ---------------------------------------------------------------- config file -> controls */
+function parseCfg(text,path){
+  const ext=(path.split(".").pop()||"").toLowerCase();
+  if(!["toml","cfg","properties","yml","yaml"].includes(ext))return null;
+  const lines=text.split("\n");const rows=[];let sec=[];let com=[];
+  const typeOf=v=>{const t=v.trim();if(/^(true|false)$/i.test(t))return"bool";if(/^-?\d+(\.\d+)?([eE][-+]?\d+)?$/.test(t))return"num";if(/^".*"$|^'.*'$/.test(t))return"str";if(t.startsWith("["))return"list";return"text"};
+  const stripComment=v=>{let q=null;for(let i=0;i<v.length;i++){const c=v[i];if(q){if(c===q)q=null}else if(c==='"'||c==="'")q=c;else if(c==="#")return v.slice(0,i).trimEnd()}return v.trimEnd()};
+  lines.forEach((ln,i)=>{
+    const t=ln.trim();
+    if(!t){com=[];return}
+    if(t.startsWith("#")||t.startsWith("//")||t.startsWith("!")){com.push(t.replace(/^(#|\/\/|!)+\s?/,""));return}
+    if(ext==="toml"){
+      let m=t.match(/^\[\[?\s*([^\]]+?)\s*\]\]?$/);if(m){sec=[m[1]];com=[];return}
+      m=ln.match(/^(\s*)("[^"]+"|'[^']+'|[A-Za-z0-9_.\-]+)\s*=\s*(.*)$/);
+      if(m){const raw=stripComment(m[3]);rows.push({i,key:m[2].replace(/^["']|["']$/g,""),sec:sec.join(" › "),desc:com.join(" "),raw,type:typeOf(raw)});}
+      com=[];return;
+    }
+    if(ext==="cfg"){
+      let m=t.match(/^"?([^"{]+?)"?\s*\{$/);if(m){sec.push(m[1].trim());com=[];return}
+      if(t==="}"){sec.pop();com=[];return}
+      m=ln.match(/^(\s*)([BIDS]):"?([^"=]+?)"?=(.*)$/);
+      if(m){const raw=m[4].trim();const ty=m[2]==="B"?"bool":m[2]==="S"?"text":"num";rows.push({i,key:m[3],sec:sec.join(" › "),desc:com.join(" "),raw,type:ty})}
+      com=[];return;
+    }
+    if(ext==="properties"){
+      const m=ln.match(/^(\s*)([^=:\s]+)\s*[=:]\s*(.*)$/);
+      if(m)rows.push({i,key:m[2],sec:"",desc:com.join(" "),raw:m[3].trim(),type:typeOf(m[3])});
+      com=[];return;
+    }
+    // yaml: simple "key: value" leaves, section from indentation
+    const m=ln.match(/^(\s*)([A-Za-z0-9_.\-"' ]+?):\s*(.*)$/);
+    if(m){const ind=m[1].length;sec=sec.filter(s=>s.ind<ind);const v=stripComment(m[3]);
+      if(v===""){sec.push({ind,name:m[2].replace(/["']/g,"")});com=[];return}
+      rows.push({i,key:m[2].replace(/["']/g,""),sec:sec.map(s=>s.name).join(" › "),desc:com.join(" "),raw:v,type:typeOf(v)})}
+    com=[];
+  });
+  return{lines,rows};
+}
+function setCfgValue(parsed,row,val){
+  const ln=parsed.lines[row.i];
+  let idx=ln.indexOf("=");if(idx<0||(ln.indexOf(":")>=0&&ln.indexOf(":")<idx&&!/^\s*[BIDS]:/.test(ln)))idx=ln.indexOf(":");
+  const before=ln.slice(0,idx+1),after=ln.slice(idx+1);
+  let nv=String(val);
+  if(row.type==="str"){const q=row.raw.trim()[0];nv=q+nv.replace(new RegExp(q,"g"),"\\"+q)+q}
+  const j=after.indexOf(row.raw);
+  parsed.lines[row.i]=j>=0?before+after.slice(0,j)+nv+after.slice(j+row.raw.length):before+" "+nv;
+  row.raw=nv;
+}
+
+/* ---------------------------------------------------------------- mod settings */
+async function tabModSet(){
+  $("#body").innerHTML=`<div class="msgrid"><div style="display:flex;flex-direction:column;gap:8px;min-height:0">
+     <input id="msq" placeholder="Search every mod's settings" value="${esc(S.msQuery)}"><div class="flist" id="flist" style="flex:1"><div class="faint" style="padding:8px">Loading…</div></div>
+     <label class="chk">${sw("mshide",S.msHide)} Hide client-only files</label></div>
+   <div style="display:flex;flex-direction:column;gap:8px;min-height:0"><div class="row"><b id="mstitle" style="font-weight:500;flex:1;word-break:break-all">${S.msFile?esc(S.msFile):"Pick a file"}</b>
+     <button id="msre">Rescan</button><button id="msdis" ${S.msDirty?"":"disabled"}>Discard</button><button class="silver" id="mssave" ${S.msDirty?"":"disabled"}>Save changes</button></div>
+     <div id="msbody" style="flex:1;display:flex;min-height:0"></div></div></div>`;
+  const loadList=async()=>{
+    const l=await run(()=>api(`s/${SID()}/configs?q=${enc(S.msQuery)}&hide_client=${S.msHide?1:0}`));const fl=$("#flist");if(!l||!fl)return;
+    fl.innerHTML=l.length?l.map(f=>`<div class="fitem ${f.path===S.msFile?"sel":""}" data-f="${esc(f.path)}">${esc(f.path.replace(/^config\//,""))}${f.hits?` <span class="faint">(${f.hits})</span>`:""}</div>`).join(""):`<div class="faint" style="padding:8px">${S.msQuery?"No matches":"No mod config files yet. Most mods write them into config/ the first time the server starts."}</div>`;
+    $$(".fitem",fl).forEach(e=>e.onclick=()=>{if(S.msDirty&&!confirm("Discard unsaved changes?"))return;S.msFile=e.dataset.f;S.msText=null;S.msDirty=false;S.msRaw=false;tabModSet()});
+  };
+  const showFile=async()=>{
+    const b=$("#msbody");if(!S.msFile){b.innerHTML=`<div class="faint" style="padding:6px">Pick a file on the left. Changes are saved straight into the file (the first time, the original is kept as a .smithy.bak copy).</div>`;return}
+    if(S.msText===null){const r=await run(()=>api(`s/${SID()}/config-file?path=${enc(S.msFile)}`));if(!r)return;S.msText=r.text}
+    const parsed=S.msRaw?null:parseCfg(S.msText,S.msFile);
+    if(parsed&&parsed.rows.length){
+      const q=(S.msQuery||"").toLowerCase();let lastSec=null;
+      b.innerHTML=`<div style="flex:1;overflow:auto;padding-right:6px" id="msrows">${parsed.rows.map((r,k)=>{const hd=r.sec!==lastSec?`<div class="caps" style="margin:14px 0 2px">${esc(r.sec||"General")}</div>`:"";lastSec=r.sec;
+        const hit=q&&(r.key.toLowerCase().includes(q)||r.desc.toLowerCase().includes(q));
+        const v=r.type==="str"?r.raw.trim().slice(1,-1):r.raw;
+        const ctl=r.type==="bool"?sw("",/^true$/i.test(r.raw.trim()),`data-r="${k}"`):r.type==="num"?`<input type="number" step="any" data-r="${k}" value="${esc(v)}" style="width:140px">`:`<input data-r="${k}" value="${esc(v)}" style="width:280px;font-family:var(--mono);font-size:12.5px">`;
+        return hd+`<div class="srow" ${hit?'style="background:#1f2226"':""}><div class="l"><b>${esc(r.key)}</b>${r.desc?`<small>${esc(r.desc)}</small>`:""}</div>${ctl}</div>`}).join("")}</div>
+`;
+      b.style.flexDirection="column";
+      b.insertAdjacentHTML("beforeend",`<div style="margin-top:8px"><button class="ghost small" id="msraw">Show as text</button></div>`);
+      $$("#msrows [data-r]").forEach(e=>e.onchange=()=>{const r=parsed.rows[+e.dataset.r];setCfgValue(parsed,r,e.type==="checkbox"?(e.checked?"true":"false"):e.value);S.msText=parsed.lines.join("\n");S.msDirty=true;$("#msdis").disabled=false;$("#mssave").disabled=false;(e.closest(".sw")||e).classList.add("chg")});
+      $("#msraw").onclick=()=>{S.msRaw=true;tabModSet()};
+      const first=$("#msrows .srow[style]");if(first)first.scrollIntoView({block:"center"});
+      return;
+    }
+    b.style.flexDirection="column";
+    b.innerHTML=`<textarea class="editor" id="msed" spellcheck="false"></textarea>${parseCfg(S.msText,S.msFile)?`<div style="margin-top:8px"><button class="ghost small" id="msctl">Show as switches</button></div>`:""}`;$("#msed").value=S.msText;
+    if($("#msctl"))$("#msctl").onclick=()=>{S.msText=$("#msed").value;S.msRaw=false;tabModSet()};
+    if(S.msQuery){const i=S.msText.toLowerCase().indexOf(S.msQuery.toLowerCase());if(i>=0){const ed=$("#msed");ed.focus();ed.setSelectionRange(i,i+S.msQuery.length);const lineNo=S.msText.slice(0,i).split("\n").length;ed.scrollTop=Math.max(0,(lineNo-5)*19)}}
+    $("#msed").oninput=()=>{S.msDirty=true;$("#msdis").disabled=false;$("#mssave").disabled=false};
+  };
+  loadList();showFile();
+  let t;$("#msq").oninput=e=>{clearTimeout(t);t=setTimeout(()=>{S.msQuery=e.target.value.trim();loadList()},300)};
+  $("#mshide").onchange=e=>{S.msHide=e.target.checked;loadList()};
+  $("#msre").onclick=loadList;
+  $("#msdis").onclick=()=>{S.msText=null;S.msDirty=false;tabModSet()};
+  $("#mssave").onclick=()=>run(async()=>{const text=$("#msed")?$("#msed").value:S.msText;await api(`s/${SID()}/config-file`,{path:S.msFile,text});S.msText=text;S.msDirty=false;$("#msdis").disabled=true;$("#mssave").disabled=true;toast("Saved - restart the server to apply")});
+}
+
+/* ---------------------------------------------------------------- game rules (+ server settings) */
+async function tabRules(){
+  $("#body").innerHTML=`<div class="empty">Loading…</div>`;
+  await loadInfo();
+  const [gr,st]=await Promise.all([run(()=>api(`s/${SID()}/gamerules`)),run(()=>api(`s/${SID()}/settings`))]);
+  if(S.tab!=="rules"||!gr||!st)return;
+  const p=S.info.profile;
+  const groups={};st.settings.filter(s=>s.group!=="Other").forEach(s=>{(groups[s.group]=groups[s.group]||[]).push(s)});
+  const sctl=s=>{const v=s.value??"";
+    if(s.type==="bool")return sw("",v==="true",`data-k="${esc(s.key)}"`);
+    if(s.type.startsWith("choice:"))return`<select data-k="${esc(s.key)}">${s.type.slice(7).split(",").map(o=>`<option ${o===v?"selected":""}>${o}</option>`).join("")}</select>`;
+    return`<input data-k="${esc(s.key)}" ${s.type==="int"?'type="number" style="width:120px"':""} value="${esc(v)}" ${s.present?"":'placeholder="(default)"'}>`};
+  const rctl=r=>{const v=gr.values[r.name];return r.type==="bool"?sw("",v==="true",`data-r="${r.name}"`):`<input type="number" data-r="${r.name}" value="${esc(v??"")}" style="width:120px">`};
+  $("#body").innerHTML=`<div class="row"><input id="rsq" placeholder="Search settings and game rules" style="width:260px"><label class="chk">${sw("ron",p.rules_on_start)} Re-apply my rules every time the server starts</label>
+     <span class="spacer"></span><button id="rdis">Discard</button><button class="silver" id="rapply">Apply changes</button></div>
+   <div class="sect"><h2>Server settings</h2><span class="spacer"></span><button class="ghost" id="sdis">Discard</button><button class="silver" id="ssave">Save settings</button></div>
+   <div class="help">Allow flight, PvP, difficulty, hardcore, max players, spawn protection and every other setting in server.properties. These are read when the server starts, so restart it after saving. Game rules are further down.</div>
+   ${Object.entries(groups).map(([g,l])=>`<div class="grp" data-grp><div class="caps">${esc(g)}</div>${l.map(s=>`<div class="srow" data-search="${esc((s.key+" "+s.desc).toLowerCase())}"><div class="l"><b>${esc(s.desc.split(" (")[0])}</b>${s.desc.includes(" (")?`<small>${esc(s.desc.slice(s.desc.indexOf(" (")+2,-1))}</small>`:""}<code>${esc(s.key)}</code></div>${sctl(s)}</div>`).join("")}</div>`).join("")}
+   <div class="sect" style="margin-top:28px"><h2>Game rules</h2><span class="faint">${gr.live?"Changes apply to the running game":gr.has_world?"Saved into the world file":"Start the server once to create the world"}</span></div>
+   <div class="grp">${gr.rules.map(r=>`<div class="srow" data-search="${esc((r.name+" "+r.desc).toLowerCase())}"><div class="l"><b>${esc(r.desc)}</b><code>${r.name}</code></div>${rctl(r)}</div>`).join("")}</div>`;
+  const sch={},rch={};
+  $$("[data-k]").forEach(e=>e.onchange=()=>{sch[e.dataset.k]=e.type==="checkbox"?String(e.checked):e.value;(e.closest(".sw")||e).classList.add("chg")});
+  $$("[data-r]").forEach(e=>e.onchange=()=>{rch[e.dataset.r]=e.type==="checkbox"?String(e.checked):e.value});
+  $("#rsq").oninput=e=>{const q=e.target.value.toLowerCase();$$(".srow").forEach(r=>r.style.display=!q||r.dataset.search.includes(q)?"":"none")};
+  $("#sdis").onclick=$("#rdis").onclick=()=>tabRules();
+  $("#ssave").onclick=()=>run(async()=>{if(!Object.keys(sch).length)throw new Error("Nothing changed");const r=await api(`s/${SID()}/settings`,{values:sch});toast(r.note);for(const k in sch)delete sch[k];refreshState()});
+  $("#ron").onchange=e=>run(()=>api(`s/${SID()}/profile`,{rules_on_start:e.target.checked}));
+  $("#rapply").onclick=()=>run(async()=>{
+    const names=Object.keys(rch);if(!names.length)throw new Error("No game rules changed");
+    for(const n of names)await api(`s/${SID()}/gamerule`,{name:n,value:rch[n]});
+    const mine={};(p.rules||"").split(";").forEach(kv=>{const [k,v]=kv.split("=");if(k&&v)mine[k.trim()]=v.trim()});Object.assign(mine,rch);
+    await api(`s/${SID()}/profile`,{rules:Object.entries(mine).map(([k,v])=>k+"="+v).join(";")});
+    toast(`Applied ${names.length} game rule${names.length>1?"s":""}`);for(const k in rch)delete rch[k];
+  });
+}
+
+/* ---------------------------------------------------------------- settings (server.properties table) */
+async function tabSettings(){
+  const st=await run(()=>api(`s/${SID()}/settings`));if(!st||S.tab!=="settings")return;
+  const rows=st.settings.filter(s=>s.present);
+  $("#body").innerHTML=`<div class="row"><span>Search:</span><input id="ssq" style="width:230px"><button id="srl">Reload</button><button class="silver" id="ssv">Save server.properties</button></div>
+   <div class="help" style="margin:8px 0 10px">Edits <b style="color:var(--text)">server.properties</b>. Click a value to change it. Changes apply after a restart.${st.exists?"":" (The file appears after the server's first start.)"}</div>
+   <table><tr><th style="width:28%">Setting</th><th style="width:24%">Value</th><th>What it does</th></tr>
+   ${rows.map(s=>`<tr data-search="${esc((s.key+" "+s.desc).toLowerCase())}"><td>${esc(s.key)}</td><td><input data-k="${esc(s.key)}" value="${esc(s.value)}"></td><td class="dim" style="font-size:13px">${esc(s.desc)}</td></tr>`).join("")}
+   <tr><td><input id="nk" placeholder="+ add setting"></td><td><input id="nv" placeholder="value"></td><td></td></tr></table>`;
+  const ch={};$$("[data-k]").forEach(e=>e.onchange=()=>{ch[e.dataset.k]=e.value;e.classList.add("chg")});
+  $("#ssq").oninput=e=>{const q=e.target.value.toLowerCase();$$("tr[data-search]").forEach(r=>r.style.display=!q||r.dataset.search.includes(q)?"":"none")};
+  $("#srl").onclick=tabSettings;
+  $("#ssv").onclick=()=>run(async()=>{const nk=$("#nk").value.trim();if(nk)ch[nk]=$("#nv").value;if(!Object.keys(ch).length)throw new Error("Nothing changed");const r=await api(`s/${SID()}/settings`,{values:ch});toast(r.note);tabSettings();refreshState()});
+}
+
+
+/* ---------------------------------------------------------------- spawns */
+async function tabSpawns(){
+  const r=await run(()=>api(`s/${SID()}/spawns`));if(!r||S.tab!=="spawns")return;
+  $("#body").innerHTML=`<div class="card"><span class="caps">Game rules</span><div>Every game rule (mob spawning, keep inventory, fire spread…) is a switch on the <b>Game Rules</b> tab.</div><button style="margin-top:10px" id="sgr">Open Game Rules</button></div>
+   <div class="card"><span class="caps">Spawning switches in server.properties</span>${r.props.length?r.props.map(p=>`<div class="srow"><div class="l"><b>${esc({"spawn-monsters":"Monsters spawn","spawn-animals":"Animals spawn","spawn-npcs":"Villagers spawn"}[p.key])}</b><code>${esc(p.key)}</code></div>${sw("",p.value==="true",`data-sp="${esc(p.key)}"`)}</div>`).join(""):`<div class="dim">Your Minecraft version has no spawn switches in server.properties - use the game rules above instead.</div>`}</div>
+   <div class="card"><span class="caps">Spawn rates &amp; item despawn (Paper / Spigot / Purpur servers)</span>${r.yaml.length?r.yaml.map(y=>`<div class="srow"><div class="l"><b>${esc(y.desc)}</b><code>${esc(y.file)} → ${esc(y.key)}</code></div><input type="number" data-yf="${esc(y.file)}" data-yk="${esc(y.key)}" value="${esc(y.value)}" style="width:120px"></div>`).join("")+`<button class="silver" id="ysave" style="margin-top:10px">Save</button><span class="dim" style="margin-left:10px">Restart the server to apply.</span>`:`<div class="dim">No bukkit.yml / spigot.yml in this server (they exist on Paper, Spigot and Purpur after the first start).<br>Vanilla, Fabric and Forge servers: use the game rules above, or a mod's config for finer control.</div>`}</div>
+   <div class="card"><span class="caps">Modded mob &amp; item spawn rates</span><div>Mods keep their own spawn weights and chances in their config files. The <b>Mod Settings</b> tab can search them all - look for words like <i>spawn</i>, <i>weight</i>, <i>chance</i> or <i>rate</i>.</div><button style="margin-top:10px" id="sms">Find spawn settings in Mod Settings</button></div>`;
+  $("#sgr").onclick=()=>{S.tab="rules";renderHead();renderTab()};
+  $("#sms").onclick=()=>{S.msQuery="spawn";S.msFile=null;S.msText=null;S.tab="modset";renderHead();renderTab()};
+  $$("[data-sp]").forEach(e=>e.onchange=()=>run(async()=>{const r2=await api(`s/${SID()}/settings`,{values:{[e.dataset.sp]:String(e.checked)}});toast(r2.note)}));
+  const ys=$("#ysave");if(ys)ys.onclick=()=>run(async()=>{const ch=$$("[data-yf]").filter(i=>i.classList.contains("chg"));if(!ch.length)throw new Error("Nothing changed");for(const i of ch)await api(`s/${SID()}/spawns`,{file:i.dataset.yf,key:i.dataset.yk,value:i.value});toast("Saved - restart the server to apply");tabSpawns()});
+  $$("[data-yf]").forEach(i=>i.onchange=()=>i.classList.add("chg"));
+}
+
+/* ---------------------------------------------------------------- players */
+async function tabPlayers(){
+  const body=$("#body");
+  if(!S.players)body.innerHTML=`<div class="empty">Loading players…</div>`;
+  S.players=await run(()=>api(`s/${SID()}/players`));if(!S.players||S.tab!=="players")return;
+  const ps=S.players.players,running=sv(S.sel)?.status==="running";
+  const q=S.psearch.toLowerCase();const shown=ps.filter(p=>!q||p.name.toLowerCase().includes(q));
+  body.innerHTML=`<div class="row" style="margin-bottom:10px"><input id="psq" placeholder="Search players" value="${esc(S.psearch)}" style="width:190px"><button class="ghost" id="prf">Refresh</button><button id="ptp">Player teleports…</button></div>
+   <div class="dim" style="margin-bottom:10px">${ps.length} players · ${ps.filter(p=>p.online).length} online · ${ps.filter(p=>p.op).length} operators · ${running?"server running (live actions available)":"server stopped (character changes save straight to the files)"}</div>
+   <div class="pgrid"><div class="plist">${shown.map(p=>`<div class="pitem ${S.psel===p.name?"sel":""}" data-n="${esc(p.name)}"><div><span class="pdot ${p.online?"on":""}"></span><b>${esc(p.name)}</b></div>
+      <div class="dim" style="font-size:13px;padding-left:15px">${p.online?"Online":"Offline"}${p.op?" · OP "+p.op_level:""}${p.banned?" · banned":""}${p.whitelisted?" · whitelisted":""}</div>
+      <div class="faint" style="font-size:13px;padding-left:15px">${p.has_data?(p.online?"In game now":"Last seen "+ago(p.last_seen)):"No saved character in this world"}</div></div>`).join("")||`<div class="faint" style="padding:10px">Nobody has joined yet.</div>`}</div>
+   <div class="pdet" id="pdet"><div class="dim" style="padding:6px">Pick a player on the left.</div></div></div>`;
+  $("#psq").oninput=e=>{S.psearch=e.target.value;const qq=S.psearch.toLowerCase();$$(".pitem").forEach(i=>i.style.display=!qq||i.dataset.n.toLowerCase().includes(qq)?"":"none")};
+  $("#prf").onclick=()=>{S.dat=null;tabPlayers()};
+  $("#ptp").onclick=teleportsInfo;
+  $$(".pitem").forEach(r=>r.onclick=()=>{S.psel=r.dataset.n;S.dat=null;S.datEdits={};tabPlayers()});
+  if(S.psel)renderPlayer(ps.find(p=>p.name===S.psel));
+}
+function teleportsInfo(){
+  const on=S.info?.profile?.teleport_commands!==false;
+  modal(`<h2>Player teleports</h2><div class="dim">Players can type these in chat - no op needed:</div>
+   <div style="font-family:var(--mono);font-size:13px;margin:12px 0;line-height:1.8">!tpa &lt;player&gt; · !tpaccept · !tpdeny<br>!back (also after dying) · !spawn<br>!sethome [name] · !home [name] · !homes · !delhome [name] · !help</div>
+   <label class="chk">${sw("tpon",on)} Turn these on for this server</label>
+   <div class="actions"><button class="silver" data-x>Done</button></div>`,(m,close)=>{
+    m.querySelector("[data-x]").onclick=close;
+    $("#tpon").onchange=e=>run(async()=>{await api(`s/${SID()}/profile`,{teleport_commands:e.target.checked});loadInfo();toast(e.target.checked?"Teleport commands on":"Teleport commands off")});
+  });
+}
+function renderPlayer(p){
+  if(!p){$("#pdet").innerHTML="";return}
+  const running=sv(S.sel)?.status==="running",live=running&&p.online;
+  const others=(sv(S.sel)?.online||[]).filter(n=>n!==p.name);
+  const d=p.last_death;
+  $("#pdet").innerHTML=`<div class="row"><h2 style="margin:0;font-weight:500;font-size:20px">${esc(p.name)}</h2>${p.online?`<span class="tag good">online</span>`:`<span class="tag">offline</span>`}${p.op?`<span class="tag">OP ${p.op_level}</span>`:""}</div>
+   <div class="faint" style="font:12px var(--mono);margin:4px 0 14px">${esc(p.uuid||"uuid unknown")}</div>
+   <div class="card"><span class="caps">Live actions ${running?"":"(start the server to use)"}</span>
+    <div class="acts">${[["heal","Heal"],["feed","Feed"],["tp_spawn","Teleport to spawn"],["position","Where are they?"],["clear","Clear inventory"],["kill","Kill"]].map(([a,l])=>`<button data-a="${a}" ${live?"":"disabled"}>${l}</button>`).join("")}</div>
+    <div class="acts" style="margin-top:8px"><select id="gm" ${live?"":"disabled"} style="width:150px"><option value="">Game mode…</option><option>survival</option><option>creative</option><option>adventure</option><option>spectator</option></select>
+     ${others.length?`<select id="tpt" ${live?"":"disabled"} style="width:190px"><option value="">Teleport to player…</option>${others.map(n=>`<option>${esc(n)}</option>`).join("")}</select>`:""}
+     <button id="tpc" ${live?"":"disabled"}>Teleport to coordinates…</button><button id="give" ${live?"":"disabled"}>Give item…</button><button id="eff" ${live?"":"disabled"}>Give effect…</button></div>
+    <div class="acts" style="margin-top:8px">${p.op?`<button data-a="deop" ${running?"":"disabled"}>Remove op</button>`:`<button data-a="op" ${running?"":"disabled"}>Make op</button>`}
+     ${p.whitelisted?`<button data-a="unwhitelist" ${running?"":"disabled"}>Remove from whitelist</button>`:`<button data-a="whitelist" ${running?"":"disabled"}>Whitelist</button>`}
+     <button data-a="kick" class="danger" ${live?"":"disabled"}>Kick</button>${p.banned?`<button data-a="pardon" ${running?"":"disabled"}>Unban</button>`:`<button data-a="ban" class="danger" ${running?"":"disabled"}>Ban</button>`}</div></div>
+   <div class="card"><span class="caps">Last death</span>
+    ${d?`<div>${esc(d.cause||"")}</div><div class="dim" style="font-size:13px">${fmtTime(d.time)}${d.x!==undefined?` · at ${Math.round(d.x)}, ${Math.round(d.y)}, ${Math.round(d.z)} (${esc((d.dim||"").replace("minecraft:",""))})`:" · position not recorded"}</div>
+     <div class="row" style="margin-top:8px"><button id="tpd" ${live&&d.x!==undefined?"":"disabled"}>Teleport to death point</button><button class="ghost small" id="cld">Clear</button></div>`:`<div class="dim">No deaths recorded yet.</div>`}
+    ${p.homes?`<div class="caps" style="margin-top:12px">Homes</div><div>${Object.entries(p.homes).map(([n,h])=>`<span class="tag">${esc(n)}: ${Math.round(h.x)}, ${Math.round(h.y)}, ${Math.round(h.z)}</span>`).join(" ")}</div>`:""}</div>
+   <div id="charcard"></div>`;
+  const act=(a,args)=>run(async()=>{const r=await api(`s/${SID()}/player-action`,{name:p.name,action:a,args:args||{}});toast(a==="position"?`${p.name} is at ${r.result[0]}`:"Done")});
+  $$("#pdet [data-a]").forEach(b=>b.onclick=async()=>{const a=b.dataset.a;
+    if(a==="kick"||a==="ban"){const why=prompt(`Reason (optional):`,"");if(why===null)return;return act(a,{reason:why})}
+    if((a==="kill"||a==="clear")&&!await confirmBox(a==="kill"?"Kill player?":"Clear inventory?",`This affects ${esc(p.name)} right away.`,"Do it"))return;
+    act(a);if(["op","deop","whitelist","unwhitelist","pardon","ban"].includes(a))setTimeout(()=>tabPlayers(),800)});
+  const g=$("#gm");if(g)g.onchange=()=>{if(g.value)act("gamemode",{mode:g.value});g.value=""};
+  const t=$("#tpt");if(t)t.onchange=()=>{if(t.value)act("tp_to_player",{target:t.value});t.value=""};
+  $("#tpc").onclick=()=>modal(`<h2>Teleport ${esc(p.name)}</h2><div class="form"><label>X</label><input id="tx" type="number"><label>Y</label><input id="ty" type="number" value="80"><label>Z</label><input id="tz" type="number">
+    <label>Dimension</label><select id="td"><option value="minecraft:overworld">Overworld</option><option value="minecraft:the_nether">Nether</option><option value="minecraft:the_end">End</option></select></div>
+    <div class="actions"><button data-x>Cancel</button><button class="silver" data-ok>Teleport</button></div>`,(m,c)=>{m.querySelector("[data-x]").onclick=c;m.querySelector("[data-ok]").onclick=()=>{act("tp_coords",{x:+$("#tx").value,y:+$("#ty").value,z:+$("#tz").value,dim:$("#td").value});c()}});
+  $("#give").onclick=()=>modal(`<h2>Give ${esc(p.name)} an item</h2><div class="form"><label>Item</label><div class="fieldwrap"><input id="gi" placeholder="search items…" style="width:100%" autocomplete="off"></div><label>Count</label><input id="gc" type="number" value="1" min="1"></div>
+    <div class="actions"><button data-x>Cancel</button><button class="silver" data-ok>Give</button></div>`,(m,c)=>{attachSuggest($("#gi"),"item");$("#gi").focus();m.querySelector("[data-x]").onclick=c;m.querySelector("[data-ok]").onclick=()=>{if(!$("#gi").value.trim())return toast("Pick an item",true);act("give",{item:$("#gi").value.trim(),count:+$("#gc").value||1});c()}});
+  $("#eff").onclick=()=>modal(`<h2>Give ${esc(p.name)} an effect</h2><div class="form"><label>Effect</label><div class="fieldwrap"><input id="ee" placeholder="search effects…" style="width:100%" autocomplete="off"></div>
+    <label>Seconds</label><input id="es" type="number" value="60"><label>Level</label><input id="el" type="number" value="1" min="1" max="255"></div>
+    <div class="actions"><button data-x>Cancel</button><button class="silver" data-ok>Give</button></div>`,(m,c)=>{attachSuggest($("#ee"),"effect");m.querySelector("[data-x]").onclick=c;m.querySelector("[data-ok]").onclick=()=>{if(!$("#ee").value.trim())return toast("Pick an effect",true);act("effect",{effect:$("#ee").value,seconds:+$("#es").value,level:+$("#el").value});c()}});
+  const tpd=$("#tpd");if(tpd)tpd.onclick=()=>act("tp_death");
+  const cld=$("#cld");if(cld)cld.onclick=()=>run(async()=>{await api(`s/${SID()}/clear-death`,{name:p.name});tabPlayers()});
+  renderCharacter(p);
+}
+async function renderCharacter(p){
+  const c=$("#charcard");if(!c)return;
+  if(!p.has_data){c.innerHTML=`<div class="card"><span class="caps">Character</span><div class="dim">No saved character for this player in this world yet.</div></div>`;return}
+  if(!S.dat){c.innerHTML=`<div class="card dim">Loading character…</div>`;S.dat=await run(()=>api(`s/${SID()}/dat?uuid=${enc(p.uuid)}`));if(!S.dat){c.innerHTML="";return}S.datEdits={}}
+  const q=S.dat.quick;
+  const fld=(label,key,path,step)=>q[key]==null?"":`<label>${label}</label><input type="number" step="${step||1}" data-path='${JSON.stringify(path)}' value="${+(+q[key]).toFixed(3)}">`;
+  const chk=(label,key)=>q[key]==null?"":`<label class="chk">${sw("",q[key],`data-path='${JSON.stringify(["abilities",key])}'`)} ${label}</label>`;
+  const pos=q.Pos||[];
+  c.innerHTML=`<div class="card"><div class="row"><span class="caps" style="flex:1">Character (saved file)</span>${S.dat.has_backup?`<button class="small" id="drest">Undo last save</button>`:""}<button class="small" id="dre">Reload</button></div>
+   ${p.online?`<div class="warn" style="margin:8px 0">${esc(p.name)} is online - the game overwrites this file, so edits only save while they're offline. Use the live actions instead.</div>`:""}
+   <div class="form" style="grid-template-columns:150px 140px 150px 140px;margin-top:10px">
+    ${fld("Health (20 = full)","Health",["Health"],0.5)}${fld("Food (0-20)","foodLevel",["foodLevel"])}${fld("Saturation","foodSaturationLevel",["foodSaturationLevel"],0.5)}${fld("XP level","XpLevel",["XpLevel"])}
+    ${q.playerGameType!=null?`<label>Game mode</label><select data-path='["playerGameType"]'>${["Survival","Creative","Adventure","Spectator"].map((n,i)=>`<option value="${i}" ${q.playerGameType==i?"selected":""}>${n}</option>`).join("")}</select>`:""}
+    ${pos.length===3?["X","Y","Z"].map((a,i)=>`<label>Position ${a}</label><input type="number" step="0.5" data-path='["Pos","${i}"]' value="${(+pos[i]).toFixed(2)}">`).join(""):""}
+   </div>
+   <div class="row" style="gap:20px;margin-top:12px">${chk("Can fly","mayfly")}${chk("Flying now","flying")}${chk("Invulnerable","invulnerable")}${chk("Instant build","instabuild")}</div>
+   <details style="margin-top:14px"><summary class="dim" style="cursor:pointer">All data (including mod data like thirst, temperature, body parts)</summary><div class="tree" id="tree" style="margin-top:8px;max-height:460px;overflow:auto"></div></details>
+   <div class="row" style="margin-top:14px"><button class="silver" id="dsave" ${p.online?"disabled":""}>Save character</button><span class="dim" id="dcount"></span></div>
+   <div class="faint" style="font-size:12px;margin-top:6px">The previous file is kept as ${esc(p.uuid)}.dat_smithy.bak</div></div>`;
+  const mark=e=>{S.datEdits[e.dataset.path]=e.type==="checkbox"?(e.checked?"1":"0"):e.value;e.classList.add("chg");$("#dcount").textContent=Object.keys(S.datEdits).length+" change(s) not saved"};
+  $$("[data-path]",c).forEach(e=>e.onchange=()=>mark(e));
+  $("#tree").innerHTML=treeHtml(S.dat.tree,[]);$$("#tree input[data-path]").forEach(e=>e.onchange=()=>mark(e));
+  $("#dre").onclick=()=>{S.dat=null;renderCharacter(p)};
+  const dr=$("#drest");if(dr)dr.onclick=async()=>{if(await confirmBox("Undo last save?","Puts back the character file from before your last save.","Undo"))run(async()=>{await api(`s/${SID()}/dat-restore`,{uuid:p.uuid});S.dat=null;renderCharacter(p);toast("Restored")})};
+  $("#dsave").onclick=()=>run(async()=>{const edits=Object.entries(S.datEdits).map(([k,v])=>({path:JSON.parse(k),value:v}));if(!edits.length)throw new Error("Nothing changed");
+    const r=await api(`s/${SID()}/dat`,{name:p.name,uuid:p.uuid,edits});toast(`Saved ${r.changed} change(s)`);S.dat=null;renderCharacter(p)});
+}
+function treeHtml(node,path,name){
+  const t=node.t,v=node.v,P=JSON.stringify(path).replace(/'/g,"&#39;");
+  if(t==="compound"){const inner=v.map(([k,x])=>treeHtml(x,path.concat([k]),k)).join("");return name===undefined?inner:`<details><summary>${esc(name)} <span class="faint">{${v.length}}</span></summary>${inner}</details>`}
+  if(t==="list")return`<details><summary>${esc(name)} <span class="faint">[${v.length} ${esc(node.et)}]</span></summary>${v.map((x,i)=>treeHtml(x,path.concat([String(i)]),"["+i+"]")).join("")}</details>`;
+  if(Array.isArray(v))return`<div class="leaf"><span class="k">${esc(name)}</span><span class="ty">${t}</span><span class="faint">${v.length} values</span></div>`;
+  return`<div class="leaf"><span class="k">${esc(name)}</span><span class="ty">${t}</span><input data-path='${P}' value="${esc(v)}"></div>`;
+}
+
+/* ---------------------------------------------------------------- sidebar pages */
+function openPage(pg){
+  S.page=pg;renderList();
+  $("#head").innerHTML=`<div class="hrow"><h1>${({backups:"Backups",diag:"Diagnostics",java:"Java",web:"Web remote",launchers:"Launchers"})[pg]}</h1>
+   ${pg==="backups"&&S.state.servers.length?`<div class="hbtns"><select id="psel" style="width:260px">${S.state.servers.map(s=>`<option value="${esc(s.id)}" ${s.id===S.sel?"selected":""}>${esc(s.name)}</option>`).join("")}</select></div>`:""}</div>
+   <div class="tabs" style="margin-top:18px"></div>`;
+  const ps=$("#psel");if(ps)ps.onchange=e=>{S.sel=e.target.value;S.info=null;openPage(pg)};
+  $("#body").className="body";
+  ({backups:pageBackups,diag:pageDiag,java:pageJava,web:pageWeb,launchers:pageLaunchers})[pg]();
+}
+async function pageBackups(){
+  if(!S.sel){$("#body").innerHTML=`<div class="empty">No servers yet.</div>`;return}
+  await loadInfo();const L=await run(()=>api(`s/${SID()}/backups`));if(!L||S.page!=="backups")return;
+  const b=S.info.profile.backup;const running=sv(S.sel)?.status==="running";
+  $("#body").innerHTML=`<div class="card"><span class="caps">Automatic backups</span>
+    <label class="chk">${sw("ben",b.enabled)} Back up automatically every</label> <select id="bint" style="width:150px;margin-left:6px">${[[15,"15 minutes"],[30,"30 minutes"],[60,"1 hour"],[120,"2 hours"],[180,"3 hours"],[360,"6 hours"],[720,"12 hours"],[1440,"24 hours"]].map(([v,l])=>`<option value="${v}" ${b.interval_min==v?"selected":""}>${l}</option>`).join("")}${[15,30,60,120,180,360,720,1440].includes(b.interval_min)?"":`<option selected value="${b.interval_min}">${b.interval_min} minutes</option>`}</select>
+    <div class="row" style="margin-top:10px">Keep <input id="bkeep" type="number" min="1" value="${b.keep}"> automatic backups. Delete backups more than <input id="bret" type="number" min="0" value="${b.retention_days}"> days older than the newest (0 = never).</div>
+    <div class="row" style="gap:20px;margin-top:10px"><label class="chk">${sw("bidle",b.skip_idle)} Skip if nobody played</label><label class="chk">${sw("bext",b.extras)} Include configs & settings</label><label class="chk">${sw("bann",b.announce)} Announce in chat</label><label class="chk">${sw("bdown",b.during_downtime)} Also while stopped</label></div>
+    <div class="row" style="margin-top:12px"><button class="silver" id="bsave">Save</button><span class="dim">Last automatic run: ${L.last_auto?ago(L.last_auto):"never"} · "Keep forever" backups are never deleted.</span></div></div>
+   <div class="row" style="margin:4px 0 10px"><b style="font-weight:500">${L.backups.length} backups · ${esc(L.total_text)}</b><span class="spacer"></span><button id="bfold">Open folder</button><button class="silver" id="bnow" ${L.running?"disabled":""}>${L.running?esc(L.progress||"Working…"):"Back up now"}</button></div>
+   ${L.backups.length?`<table><tr><th>When</th><th>Type</th><th>Size</th><th></th></tr>${L.backups.map(x=>`<tr><td>${fmtTime(x.time)} <span class="faint" style="font-size:12px">${ago(x.time)}</span></td>
+      <td style="text-align:center"><span class="tag">${x.kind}</span>${x.keep?`<span class="tag">keep forever</span>`:""}</td><td class="dim" style="text-align:right">${esc(x.size_text)}</td>
+      <td style="text-align:right;white-space:nowrap"><button class="small" data-keep="${esc(x.file)}" data-v="${x.keep?0:1}">${x.keep?"Unpin":"Keep forever"}</button> <button class="small" data-res="${esc(x.file)}" ${running||L.running?"disabled":""}>Restore</button> <button class="small danger" data-del="${esc(x.file)}">Delete</button></td></tr>`).join("")}</table>`:`<div class="empty">No backups yet.</div>`}
+   ${running?`<div class="help" style="margin-top:8px">Stop the server to restore a backup.</div>`:""}`;
+  $("#bsave").onclick=()=>run(async()=>{await api(`s/${SID()}/profile`,{backup:{enabled:$("#ben").checked,interval_min:+$("#bint").value,keep:+$("#bkeep").value||1,retention_days:+$("#bret").value,skip_idle:$("#bidle").checked,extras:$("#bext").checked,announce:$("#bann").checked,during_downtime:$("#bdown").checked}});toast("Saved")});
+  $("#bnow").onclick=()=>run(async()=>{await api(`s/${SID()}/backup`,{extras:$("#bext").checked});toast("Backup started");setTimeout(pageBackups,600)});
+  $("#bfold").onclick=()=>run(()=>api(`s/${SID()}/open-folder`,{which:"backups"}));
+  $$("[data-keep]").forEach(e=>e.onclick=()=>run(async()=>{await api(`s/${SID()}/backup-keep`,{file:e.dataset.keep,keep:e.dataset.v==="1"});pageBackups()}));
+  $$("[data-del]").forEach(e=>e.onclick=async()=>{if(await confirmBox("Delete backup?",esc(e.dataset.del)+" will be gone for good.","Delete"))run(async()=>{await api(`s/${SID()}/backup-delete`,{file:e.dataset.del});pageBackups()})});
+  $$("[data-res]").forEach(e=>e.onclick=()=>modal(`<h2>Restore this backup?</h2><div class="dim">The current world is replaced. A pre-restore backup of it is made first, so you can undo.</div>
+    <label class="chk" style="margin-top:14px">${sw("rws",false)} Also restore config & settings files (server.properties, ops, configs)</label>
+    <div class="actions"><button data-x>Cancel</button><button class="silver" data-ok>Restore</button></div>`,(m,close)=>{m.querySelector("[data-x]").onclick=close;
+    m.querySelector("[data-ok]").onclick=()=>{const ws=$("#rws").checked;close();run(async()=>{await api(`s/${SID()}/backup-restore`,{file:e.dataset.res,with_settings:ws});toast("Restoring… (see the Console)");setTimeout(pageBackups,800)})}}));
+  if(L.running)setTimeout(()=>{if(S.page==="backups")pageBackups()},1500);
+}
+async function pageDiag(){
+  if(S.page!=="diag")return;
+  const all=await run(()=>api("diag-all"));if(!all||S.page!=="diag")return;
+  const now=new Date().toLocaleTimeString();
+  const icon=l=>l==="ok"?`<span class="good">✔</span>`:l==="warn"?`<span class="warn">!</span>`:`<span class="bad">✖</span>`;
+  const keep=$("#body").scrollTop;
+  $("#body").innerHTML=`<div class="row" style="margin-bottom:6px"><div class="help" style="flex:1">Health checks for every server, updated every few seconds. Use <b style="color:var(--text)">Ask Claude</b> to get help fixing a problem.</div><span class="dim">Updated ${now}</span><button id="dnow">Check now</button><button id="dweb">Web remote panel…</button></div>
+   ${all.length?all.map(d=>`<div class="card" style="border-left:3px solid ${d.worst==="ok"?"#3a6b50":d.worst==="warn"?"#8a6a2c":"#a33a3a"}">
+     <div style="font-size:18px">${esc(d.name)}</div>
+     <div class="dim" style="font-size:13px;margin-bottom:10px">${d.worst==="ok"?`<span class="good">✔ All good</span>`:d.worst==="warn"?`<span class="warn">! Worth a look</span>`:`<span class="bad">✖ Needs attention</span>`} · ${esc(d.status[0].toUpperCase()+d.status.slice(1))} · MC ${esc(d.mc_version||"?")}</div>
+     <div class="row" style="margin-bottom:12px"><button data-open="${esc(d.id)}">Open server</button><button data-logs="${esc(d.id)}">Logs folder</button><button data-crash="${esc(d.id)}" data-file="${esc(d.crash||"")}" ${d.crash?"":"disabled"}>Crash report</button><button class="silver" data-ask="${esc(d.id)}">ASK CLAUDE</button></div>
+     <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px 30px">${d.checks.map(c=>`<div><div>${icon(c.level)} ${esc(c.title)}</div>${c.detail?`<div class="dim" style="font-size:13px;margin-left:18px;word-break:break-word">${esc(c.detail)}</div>`:""}</div>`).join("")}</div>
+     ${d.errors.length?`<details style="margin-top:12px"><summary class="dim" style="cursor:pointer">Recent errors in the log (${d.errors.length})</summary><div class="out" style="max-height:300px;margin-top:8px">${d.errors.map(l=>`<div class="e">${esc(l)}</div>`).join("")}</div></details>`:""}
+   </div>`).join(""):`<div class="empty">No servers yet.</div>`}`;
+  $("#body").scrollTop=keep;
+  $("#dnow").onclick=pageDiag;$("#dweb").onclick=()=>openPage("web");
+  $$("[data-open]").forEach(b=>b.onclick=()=>select(b.dataset.open));
+  $$("[data-logs]").forEach(b=>b.onclick=()=>run(()=>api(`s/${enc(b.dataset.logs)}/open-folder`,{which:"logs"})));
+  $$("[data-crash]").forEach(b=>b.onclick=()=>run(async()=>{const r=await api(`s/${enc(b.dataset.crash)}/crash?file=${enc(b.dataset.file)}`);
+    modal(`<h2>${esc(b.dataset.file)}</h2><div class="out" style="max-height:60vh">${esc(r.text)}</div><div class="actions"><button class="silver" data-ask2>Ask Claude about it</button><button data-x>Close</button></div>`,(m,c)=>{m.querySelector("[data-x]").onclick=c;m.querySelector("[data-ask2]").onclick=()=>{c();askClaude(b.dataset.crash,"Why did my server crash? Here's the crash report in the diagnostic info.")}});$(".modal").style.width="min(1000px,100%)"}));
+  $$("[data-ask]").forEach(b=>b.onclick=()=>askClaude(b.dataset.ask));
+  clearTimeout(S.diagTimer);S.diagTimer=setTimeout(()=>{if(S.page==="diag"&&!document.querySelector(".modal-bg")&&!document.querySelector("details[open]"))pageDiag();else if(S.page==="diag")S.diagTimer=setTimeout(pageDiag,5000)},6000);
+}
+function mdLite(t){
+  const parts=String(t).split(/```[a-z]*\n?/);
+  return parts.map((p,i)=>i%2?`<pre class="out" style="max-height:none">${esc(p)}</pre>`:esc(p).replace(/\*\*(.+?)\*\*/g,"<b>$1</b>").replace(/`([^`]+)`/g,'<code style="font-family:var(--mono);background:#1d1f23;padding:0 4px;border-radius:3px">$1</code>').replace(/^#+\s*(.*)$/gm,"<b>$1</b>").replace(/\n/g,"<br>")).join("");
+}
+async function askClaude(id,preset){
+  const st=await run(()=>api("settings"))||{};
+  const srv=S.state.servers.find(x=>x.id===id);
+  modal(`<h2>Ask Claude about ${esc(srv?.name||"this server")}</h2>
+   <div class="help" style="margin-bottom:10px">Sends this server's diagnostic report (checks, settings, mod list, recent console and the newest crash report) to Claude with your question. Uses your own Claude API key.</div>
+   ${st.anthropic_api_key_set?"":`<div class="form" style="margin-bottom:10px"><label>Claude API key</label><input id="akey" type="password" placeholder="sk-ant-…"></div><div class="help" style="margin:-4px 0 10px">Get one at <a href="https://platform.claude.com/settings/keys" target="_blank">platform.claude.com</a>. It's saved on this PC only.</div>`}
+   <textarea id="aq" style="width:100%;height:70px">${esc(preset||"What's wrong with this server and how do I fix it?")}</textarea>
+   <div id="aans" style="margin-top:12px;max-height:50vh;overflow:auto;line-height:1.55"></div>
+   <div class="actions"><button data-x>Close</button><button class="silver" id="ago">Ask</button></div>`,(m,close)=>{
+    m.style.width="min(760px,100%)";
+    m.querySelector("[data-x]").onclick=close;
+    $("#ago").onclick=async()=>{
+      $("#ago").disabled=true;$("#aans").innerHTML=`<span class="dim">Asking Claude… (this can take up to a minute)</span>`;
+      try{const body={question:$("#aq").value};const k=$("#akey");if(k&&k.value.trim())body.api_key=k.value.trim();
+        const r=await api(`s/${enc(id)}/ask-claude`,body);$("#aans").innerHTML=mdLite(r.answer)}
+      catch(e){$("#aans").innerHTML=`<span class="bad">${esc(e.message==="NO_KEY"?"Add your Claude API key above first.":e.message)}</span>`}
+      $("#ago").disabled=false;
+    };
+  });
+}
+function needJava(mc){if(!mc)return null;const v=mc.split(".");const mi=+(v[1]||0),pa=+(v[2]||0);return mi<=16?8:mi===17?16:(mi<20||(mi===20&&pa<=4))?17:21}
+const dlVer=n=>n===16?17:n;
+async function pageJava(){
+  if(S.page!=="java")return;
+  const [list,jobs]=await Promise.all([run(()=>api("javas")),run(()=>api("java-jobs"))]);if(!list||S.page!=="java")return;
+  const fits=(need,j)=>need===8?j.major===8:j.major>=need;
+  const missing=[...new Set(S.state.servers.map(s=>needJava(s.mc_version)).filter(n=>n&&!list.some(j=>fits(n,j))).map(dlVer))];
+  const job=v=>jobs.find(j=>j.version===v);
+  const jobTxt=v=>{const j=job(v);return!j?"":j.state==="working"?`<span class="warn">Java ${v}: ${esc(j.msg)}</span>`:j.state==="error"?`<span class="bad">Java ${v} failed: ${esc(j.msg)}</span>`:`<span class="good">${esc(j.msg)}</span>`};
+  $("#head").querySelector(".hrow").innerHTML=`<div><h1>Java</h1><div class="sub" style="max-width:520px">Every Minecraft version needs a specific Java. Server Smithy can download and set up the right one for each server.</div></div>
+    <div class="hbtns"><button id="jre">Rescan</button><button class="silver" id="jall" ${missing.length?"":"disabled"}>↓ Download everything missing</button></div>`;
+  $("#body").innerHTML=`<div class="card"><span class="caps">Your servers</span>${S.state.servers.map(s=>{const need=needJava(s.mc_version);const ok=need&&list.some(j=>fits(need,j));
+     return`<div class="srow"><div class="av">${esc(s.name.trim()[0].toUpperCase())}</div><div class="l"><b>${esc(s.name)}</b><small>${need?`Minecraft ${esc(s.mc_version)} needs Java ${need}${need>8?"+":""}`:"Set the Minecraft version on the Launch & RAM tab"}</small>
+       ${need?(ok?`<small class="good">✔ Installed</small>`:`<small class="bad">No suitable Java installed</small>`):""}<small>${need?jobTxt(dlVer(need)):""}</small></div>
+       ${need&&!ok?`<button class="silver" data-dl="${dlVer(need)}">↓ Download Java ${dlVer(need)}</button>`:""}<button class="ghost" data-choose="${esc(s.id)}">Choose…</button></div>`}).join("")||`<div class="dim">No servers yet.</div>`}</div>
+   <div class="card"><span class="caps">Installed on this PC</span>${list.length?list.map(j=>`<div class="srow"><b style="width:110px;font-weight:500;font-size:16px">Java ${j.major}</b><div class="l"><small>${esc(j.version)}</small><small style="font-family:var(--mono);font-size:12px">${esc(j.path)}</small></div></div>`).join(""):`<div class="dim">No Java found yet.</div>`}</div>
+   <div class="card"><span class="caps">Download Java</span><div class="row">${[8,11,17,21,25].map(v=>`<button data-dl="${v}">Java ${v}</button>`).join("")}</div>
+    <div class="help" style="margin-top:8px">Downloads Eclipse Temurin (free, from adoptium.net) into <span style="font-family:var(--mono)">${esc(S.state.home)}\java</span> - no installer needed. ${[8,11,17,21,25].map(jobTxt).filter(Boolean).join(" · ")}</div>
+    <div style="margin-top:8px">Other vendors: <span class="row" style="display:inline-flex;gap:16px;margin-left:8px"><a href="https://adoptium.net" target="_blank">Eclipse Temurin</a><a href="https://learn.microsoft.com/java/openjdk/download" target="_blank">Microsoft Build of OpenJDK</a><a href="https://www.azul.com/downloads/?package=jre" target="_blank">Azul Zulu</a><a href="https://aws.amazon.com/corretto/" target="_blank">Amazon Corretto</a><a href="https://www.oracle.com/java/technologies/downloads/" target="_blank">Oracle Java</a></span></div></div>`;
+  $("#jre").onclick=pageJava;
+  $("#jall").onclick=()=>run(async()=>{for(const v of missing)await api("java-download",{version:v});toast("Downloading Java "+missing.join(", "));pageJava()});
+  $$("[data-dl]").forEach(b=>b.onclick=()=>run(async()=>{await api("java-download",{version:+b.dataset.dl});toast("Downloading Java "+b.dataset.dl);pageJava()}));
+  $$("[data-choose]").forEach(b=>b.onclick=()=>{const s=S.state.servers.find(x=>x.id===b.dataset.choose);
+    modal(`<h2>Java for ${esc(s.name)}</h2><select id="jc" style="width:100%"><option value="auto">Auto (pick the right Java for Minecraft ${esc(s.mc_version||"?")})</option>${list.map(j=>`<option value="${esc(j.path)}">Java ${j.major} - ${esc(j.path)}</option>`).join("")}</select>
+     <div class="form" style="margin-top:10px"><label>Or a path</label><input id="jp" placeholder="C:\\path\\to\\bin\\java.exe"></div>
+     <div class="actions"><button data-x>Cancel</button><button class="silver" data-ok>Use it</button></div>`,(m,c)=>{m.querySelector("[data-x]").onclick=c;m.querySelector("[data-ok]").onclick=()=>run(async()=>{await api(`s/${enc(s.id)}/profile`,{java:$("#jp").value.trim()||$("#jc").value});c();toast("Saved")})})});
+  clearTimeout(S.javaTimer);if(jobs.some(j=>j.state==="working"))S.javaTimer=setTimeout(pageJava,1500);
+}
+async function pageWeb(){
+  const [s,addrs]=await Promise.all([run(()=>api("settings")),run(()=>api("addresses"))]);if(!s||S.page!=="web")return;
+  const port=s.remote_port;const on=s.remote_enabled;
+  const urls=[["This PC",`http://localhost:${port}`]].concat(s.remote_lan?(addrs||[]).map(a=>[a.tailscale?"Tailscale (anywhere)":"Same Wi-Fi / home network ("+a.name.replace(/^.*adapter /i,"")+")",`http://${a.ip}:${port}`]):[]);
+  $("#head").querySelector(".hrow").innerHTML=`<div><h1>Web remote</h1><div class="sub" style="max-width:760px">Control your servers from a phone or another computer's web browser: status, start / stop / restart, the live console, commands and diagnostics. Protected by a password.</div></div>`;
+  $("#body").innerHTML=`<div class="card"><span class="caps">Settings</span>
+    <div style="display:flex;flex-direction:column;gap:8px"><label class="chk">${sw("re",on)} Turn on the web remote panel</label>
+    <label class="chk">${sw("rl",s.remote_lan)} Allow phones and other computers to connect (not just this PC)</label>
+    <label class="chk">${sw("ra",s.remote_admin)} Also allow app-level changes from the web: update the app, edit quick actions (they can run programs on this PC)</label></div>
+    <div class="row" style="margin-top:12px">Port: <input id="rp" type="number" value="${port}"> <span class="dim">default 8642 (don't use your Minecraft port)</span></div>
+    <div class="row" style="margin-top:10px">Password: <input id="rpw" type="password" placeholder="${s.remote_password_set?"(unchanged)":""}" style="width:200px"> Repeat: <input id="rpw2" type="password" style="width:200px"></div>
+    <div class="help" style="margin-top:6px">${s.remote_password_set?"Leave blank to keep the current password.":"Pick a password of at least 8 characters."}</div></div>
+   <div class="card"><span class="caps">Open it at</span>${on?urls.map(([n,u])=>`<div class="srow"><div class="l"><small>${esc(n)}</small><b style="font-family:var(--mono);font-weight:400">${esc(u)}</b></div><button class="small" data-copy="${esc(u)}">Copy</button></div>`).join(""):`<div class="dim">The panel is off.</div>`}</div>
+   <div class="card"><span class="caps">Using it away from home</span><div class="help">The safest way is <b style="color:var(--text)">Tailscale</b> (free): install it on this PC and on your phone and sign in to both with the same account. Then open the <b style="color:var(--text)">Tailscale</b> address shown above from anywhere - the connection is private and encrypted.</div>
+    <div class="warn" style="margin-top:10px">Don't port-forward this panel on your router. <span class="dim">It uses plain http, so your password could be read on public networks.</span></div>
+    <div style="margin-top:10px"><a href="https://tailscale.com/download" target="_blank"><b>Get Tailscale</b></a></div></div>
+   <button class="silver" id="wsave">SAVE &amp; APPLY</button>`;
+  $$("[data-copy]").forEach(b=>b.onclick=()=>navigator.clipboard?.writeText(b.dataset.copy).then(()=>toast("Copied")));
+  $("#wsave").onclick=()=>run(async()=>{
+    const pw=$("#rpw").value,pw2=$("#rpw2").value;const body={remote_enabled:$("#re").checked,remote_lan:$("#rl").checked,remote_admin:$("#ra").checked,remote_port:+$("#rp").value};
+    if(pw||pw2){if(pw!==pw2)throw new Error("The passwords don't match");if(pw.length<8)throw new Error("Use at least 8 characters");body.remote_password=pw}
+    else if(body.remote_enabled&&!s.remote_password_set)throw new Error("Pick a password first");
+    const r=await api("settings",body);toast(r.note||"Saved");pageWeb();
+  });
+}
+function settingsMenu(btn){
+  $$(".menu").forEach(m=>m.remove());
+  const r=btn.getBoundingClientRect();const m=document.createElement("div");m.className="menu";m.style.left=Math.min(r.right+8,innerWidth-310)+"px";m.style.bottom=Math.max(8,innerHeight-r.bottom)+"px";m.style.minWidth="290px";
+  const hr=`<hr style="border:none;border-top:1px solid var(--line);margin:4px 0">`;
+  m.innerHTML=`<button data-a="java">Java versions &amp; downloads…</button><button data-a="import">Add existing server folder…</button><button data-a="jar">Add server .jar…</button>${hr}
+   <button data-a="startall">Start all servers</button><button data-a="stopall">Stop all servers</button>${hr}
+   <button data-a="quick">Quick actions &amp; add-ons…</button><button data-a="update">Update the app…</button>${hr}
+   <label class="chk" style="padding:7px 12px">${sw("mstart",false)} Start with Windows</label><label class="chk" style="padding:7px 12px">${sw("mtray",true)} Keep running in the tray when closed</label>${hr}
+   <button data-a="folder">Open app folder</button><button data-a="about">About</button><button data-a="exit">Stop all &amp; exit</button>`;
+  document.body.appendChild(m);
+  api("settings").then(st=>{$("#mstart").checked=!!st.start_with_windows;$("#mtray").checked=st.keep_running!==false}).catch(()=>{});
+  $("#mstart").onchange=e=>run(async()=>{await api("settings",{start_with_windows:e.target.checked});toast(e.target.checked?"Server Smithy starts with Windows":"Won't start with Windows")});
+  $("#mtray").onchange=e=>run(async()=>{await api("settings",{keep_running:e.target.checked});toast(e.target.checked?"Closing the window keeps Server Smithy running in the tray":"Closing the window stops all servers and exits")});
+  const off=e=>{if(!m.contains(e.target)&&!btn.contains(e.target)){m.remove();document.removeEventListener("mousedown",off)}};setTimeout(()=>document.addEventListener("mousedown",off));
+  m.onclick=async e=>{const a=e.target.closest("button")?.dataset.a;if(!a)return;m.remove();
+    if(a==="java")openPage("java");
+    else if(a==="import")importServer();
+    else if(a==="jar")newServer("jar");
+    else if(a==="startall")run(async()=>{const r=await api("start-all",{});toast(r.errors.length?r.errors.join(" · "):"Starting all servers",r.errors.length>0);refreshState()});
+    else if(a==="stopall"){if(await confirmBox("Stop all servers?","Every running server is saved and stopped.","Stop all"))run(async()=>{await api("stop-all",{});refreshState()})}
+    else if(a==="quick")quickActionsDialog();
+    else if(a==="update")updateDialog();
+    else if(a==="folder")run(()=>api("open-app-folder",{}));
+    else if(a==="about")modal(`<div style="text-align:center"><img src="/logo.png?v=3" width="96"><h2 class="mich" style="font-weight:400;margin:12px 0 4px">SERVER SMITHY</h2><div class="dim">Version ${esc(S.state.version)} · Rust edition</div>
+      <div class="help" style="margin-top:12px">Data folder: <span style="font-family:var(--mono)">${esc(S.state.home)}</span><br>Fonts: Chakra Petch and Michroma (SIL Open Font License).</div></div><div class="actions"><button class="silver" data-x>Close</button></div>`,(mm,c)=>mm.querySelector("[data-x]").onclick=c);
+    else if(a==="exit"){if(await confirmBox("Stop all & exit?","All running servers are stopped safely, then Server Smithy closes.","Stop all & exit")){await run(()=>api("quit",{}));document.body.innerHTML=`<div class="empty" style="margin-top:20vh">Stopping servers… you can close this window.</div>`}}
+  };
+}
+async function quickActionsDialog(){
+  const q=await run(()=>api("quick-text"));if(!q)return;
+  modal(`<h2>Quick actions &amp; add-ons</h2><div class="help" style="margin-bottom:8px">Buttons above each server's command line (and on the web panel). File: <span style="font-family:var(--mono)">${esc(q.path)}</span></div>
+   <textarea id="qt" class="editor" style="height:340px" spellcheck="false"></textarea>
+   <div class="help" style="margin-top:8px">Add-ons: the old Java add-ons (.jar files in the addons folder) can't run in this version - use quick actions with <b style="color:var(--text)">run:</b> steps for programs and scripts instead.</div>
+   <div class="actions"><button data-x>Cancel</button><button class="silver" data-ok>Save</button></div>`,(m,c)=>{m.style.width="min(860px,100%)";$("#qt").value=q.text;m.querySelector("[data-x]").onclick=c;
+    m.querySelector("[data-ok]").onclick=()=>run(async()=>{await api("quick-text",{text:$("#qt").value});S.quick=null;c();toast("Saved");if(!S.page&&S.tab==="console")renderQuick()})});
+}
+function updateDialog(){
+  modal(`<h2>Update the app</h2>
+   <div class="dim">New versions are published on GitHub. Server Smithy can download and install the newest one for you - no need to download it yourself.</div>
+   <div id="ghu" class="help" style="margin-top:12px">Checking GitHub for updates…</div>
+   <div class="actions" style="margin-top:10px"><button data-recheck>Check again</button><button class="silver" data-gh disabled>Update from GitHub</button></div>
+   <hr style="border:0;border-top:1px solid var(--line,#333);margin:16px 0">
+   <div class="dim">Or install a file you already have: pick <b style="color:var(--text)">Server Smithy.exe</b> (or a .zip with it inside).<br><br>All servers will be stopped safely, the app restarts with the new version, and your servers and settings are kept. The old version is saved as Server Smithy-previous.exe.</div>
+   <input type="file" id="uf" accept=".exe,.zip" style="margin-top:14px;width:100%">
+   <div class="actions"><button data-x>Cancel</button><button class="silver" data-ok>Update from file</button></div>`,(m,c)=>{m.querySelector("[data-x]").onclick=c;
+    const gh=m.querySelector("[data-gh]");
+    const check=async()=>{const box=$("#ghu");box.textContent="Checking GitHub for updates…";gh.disabled=true;
+      try{const u=await api("update-check");
+        if(u.newer){box.innerHTML=`<b style="color:var(--text)">Version ${esc(u.latest)} is available</b> (you have ${esc(u.current)}).`+(u.notes?`<pre style="white-space:pre-wrap;max-height:160px;overflow:auto;margin-top:8px">${esc(u.notes)}</pre>`:"");gh.disabled=false}
+        else box.textContent=`You have the newest version (${u.current}).`}
+      catch(e){box.textContent=e.message}};
+    m.querySelector("[data-recheck]").onclick=check;check();
+    gh.onclick=()=>run(async()=>{gh.disabled=true;gh.textContent="Downloading…";try{const r=await api("update-github",{});c();document.body.innerHTML=`<div class="empty" style="margin-top:20vh">${esc(r.note)}</div>`}finally{gh.textContent="Update from GitHub";gh.disabled=false}});
+    m.querySelector("[data-ok]").onclick=()=>run(async()=>{const f=$("#uf").files[0];if(!f)throw new Error("Pick the new file first");const r=await api(`update-app?name=${enc(f.name)}`,await f.arrayBuffer(),true);c();document.body.innerHTML=`<div class="empty" style="margin-top:20vh">${esc(r.note)}</div>`})});
+}
+function importServer(){
+  modal(`<h2>Add existing server folder</h2><div class="form"><label>Folder</label><input id="ip" placeholder="C:\\Users\\you\\Desktop\\MyServer"><label>Name</label><input id="in" placeholder="optional"></div>
+   <div class="help" style="margin-top:8px">The folder with server.properties / the server jar in it. The files stay where they are.</div>
+   <div class="actions"><button data-x>Cancel</button><button class="silver" data-ok>Add</button></div>`,(m,c)=>{m.querySelector("[data-x]").onclick=c;
+    m.querySelector("[data-ok]").onclick=()=>run(async()=>{const r=await api("servers/import",{path:$("#ip").value,name:$("#in").value});c();await refreshState();S.tab="launch";select(r.id)})});
+}
+function newServer(startTab){
+  const used=S.state.servers.map(s=>s.port);let port=25565;while(used.includes(port))port++;
+  const home=S.state.home.replace(/[\\/]+$/,"")+(S.state.home.includes("\\")?"\\servers":"/servers");
+  const NS={tab:startTab==="jar"?"jar":"type",pick:null,file:null};
+  const tabs=[["type","Vanilla / Paper / Fabric / Forge"],["modrinth","Modrinth modpacks"],["curseforge","CurseForge modpacks"],["pack","Import a server pack"],["jar","Add server .jar"]];
+  modal(`<div class="tabs" style="margin:-6px 0 16px" id="ntabs">${tabs.map(([k,l])=>`<button class="tab mich" style="font-size:10.5px;letter-spacing:.02em;padding:9px 10px 10px" data-nt="${k}">${l.toUpperCase()}</button>`).join("")}</div>
+   <div id="npane" style="min-height:300px"></div>
+   <div class="form" style="margin-top:16px;grid-template-columns:110px 1fr">
+     <label>Server name:</label><div class="row"><input id="nn" style="flex:1;min-width:180px"><span>Save in:</span><input id="nsave" value="${esc(home)}" style="flex:1.4;min-width:220px"></div>
+     <span></span><label class="chk">${sw("ne",false)} I agree to the Minecraft EULA <a href="https://aka.ms/MinecraftEULA" target="_blank" style="margin-left:8px"><b>read it</b></a></label>
+     <label>Port:</label><div class="row"><input id="np" type="number" value="${port}"><span class="dim" id="nport"></span></div>
+     <label>Max RAM:</label><div class="row"><input id="nr" type="number" step="0.5" value="4" style="width:80px"> GB <span class="dim">(modpacks get at least 6 GB)</span></div>
+   </div>
+   <div class="row" style="margin-top:14px"><div id="nstat" class="dim" style="flex:1;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:5px 14px;text-align:center">Ready</div><button class="silver" id="ncreate">Create server</button><button data-x>Close</button></div>`,(m,close)=>{
+    m.style.width="min(1000px,100%)";m.querySelector("[data-x]").onclick=close;
+    const stat=t=>$("#nstat").textContent=t;
+    const portInfo=()=>{const p=+$("#np").value;const u=S.state.servers.filter(s=>s.port===p);$("#nport").innerHTML=(u.length?`<span class="dim">Shared with ${esc(u.map(x=>x.name).join(", "))} - allowed, but only one can run at a time.</span>`:`<span class="good">Free.</span>`)+` In use: ${S.state.servers.map(s=>`${s.port} ${esc(s.name)}`).join(", ")||"none"}`};
+    $("#np").oninput=portInfo;portInfo();
+    const base=()=>({name:$("#nn").value.trim(),port:+$("#np").value,eula:$("#ne").checked,max_ram_mb:Math.round(+$("#nr").value*1024),save_in:$("#nsave").value.trim()});
+    const after=async id=>{close();await refreshState();S.tab="console";select(id)};
+    const show=async()=>{
+      $$("#ntabs .tab").forEach(b=>b.classList.toggle("on",b.dataset.nt===NS.tab));
+      const pane=$("#npane");
+      if(NS.tab==="type"){
+        pane.innerHTML=`<div class="form" style="grid-template-columns:150px 1fr"><label>Server type:</label><select id="nl" style="width:300px"><option value="vanilla">Vanilla (plain Minecraft)</option><option value="paper">Paper (plugins)</option><option value="purpur">Purpur (plugins)</option><option value="fabric">Fabric (mods)</option><option value="forge">Forge (mods)</option><option value="neoforge">NeoForge (mods)</option></select>
+          <label>Minecraft version:</label><div class="row"><select id="nv" style="width:220px"><option>loading…</option></select><label class="chk">${sw("nsnap",false)} Show snapshots</label></div>
+          <label id="nlvl" style="display:none">Loader version:</label><div id="nlvw" style="display:none"><select id="nlv" style="width:220px"></select></div></div>
+          <div class="help" style="margin-top:20px;line-height:1.7"><b style="color:var(--text)">Vanilla</b> - plain Minecraft, no mods or plugins.<br><b style="color:var(--text)">Paper</b> - faster vanilla-compatible server that runs Bukkit/Spigot/Paper <i>plugins</i> (no mods).<br><b style="color:var(--text)">Fabric / Forge / NeoForge</b> - empty modded servers. Add mods later on the Mods tab, or pick a ready-made modpack on the next tabs.<br><br>Everything is downloaded from the official sites (mojang.com, papermc.io, fabricmc.net, minecraftforge.net, neoforged.net).</div>`;
+        const loadMc=async()=>{try{const r=await api(`mc-versions?snapshots=${$("#nsnap").checked?1:0}`);$("#nv").innerHTML=r.versions.map(v=>`<option ${v===r.latest?"selected":""}>${esc(v)}</option>`).join("");stat("Ready");loadLv()}catch(e){$("#nv").innerHTML=`<option>1.21.1</option><option>1.20.1</option><option>1.12.2</option>`;stat("Problem: "+e.message)}};
+        const loadLv=async()=>{const l=$("#nl").value;const need=["forge","neoforge","fabric"].includes(l);$("#nlvl").style.display=$("#nlvw").style.display=need?"":"none";if(!need)return;
+          $("#nlv").innerHTML=`<option>loading…</option>`;try{const v=await api(`loader-versions?loader=${l}&mc=${enc($("#nv").value)}`);$("#nlv").innerHTML=v.length?v.map(x=>`<option>${esc(x)}</option>`).join(""):`<option value="">none for this version</option>`}catch(e){$("#nlv").innerHTML=`<option value="">couldn't load</option>`}};
+        $("#nsnap").onchange=loadMc;$("#nl").onchange=loadLv;$("#nv").onchange=loadLv;loadMc();
+        NS.create=async()=>{const r=await api("servers/new",{...base(),source:"type",loader:$("#nl").value,mc_version:$("#nv").value,loader_version:$("#nlv")?.value||""});after(r.id)};
+      }else if(NS.tab==="modrinth"||NS.tab==="curseforge"){
+        const cf=NS.tab==="curseforge";
+        pane.innerHTML=`${cf?`<div id="cfkey"></div>`:""}<div class="row"><input id="mq" placeholder="Search ${cf?"CurseForge":"Modrinth"} modpacks (e.g. All the Mods, Cobblemon, RLCraft)" style="flex:1"><button id="mgo">Search</button></div>
+          <div style="display:grid;grid-template-columns:1.3fr 1fr;gap:12px;margin-top:10px"><div class="flist" id="mres" style="height:280px"></div><div id="mver" class="flist" style="height:280px;padding:10px"><div class="faint">Pick a modpack on the left.</div></div></div>`;
+        if(cf){const st=await run(()=>api("settings"));if(st&&!st.curseforge_api_key_set){$("#cfkey").innerHTML=`<div class="card" style="margin-bottom:10px"><div>CurseForge needs a free API key. Get one at <a href="https://console.curseforge.com" target="_blank">console.curseforge.com</a>, then paste it here:</div><div class="row" style="margin-top:8px"><input id="cfk" type="password" style="flex:1"><button id="cfks">Save key</button></div></div>`;
+          $("#cfks").onclick=()=>run(async()=>{await api("settings",{curseforge_api_key:$("#cfk").value.trim()});toast("Saved");$("#cfkey").innerHTML=""})}}
+        const search=async()=>{stat("Searching…");$("#mres").innerHTML=`<div class="faint" style="padding:8px">Searching…</div>`;
+          try{const r=await api(`${NS.tab}/search?q=${enc($("#mq").value)}`);stat(r.length?`${r.length} modpacks`:"Nothing found");
+            $("#mres").innerHTML=r.map((x,i)=>`<div class="fitem" data-i="${i}" style="display:flex;gap:10px;padding:8px"><img src="${esc(x.icon)}" width="36" height="36" style="border-radius:6px;background:#222;flex:none" onerror="this.style.visibility='hidden'"><div><b style="font-weight:500">${esc(x.title)}</b><div class="dim" style="font-size:12px">${esc(x.desc)}</div><div class="faint" style="font-size:12px">${(x.downloads||0).toLocaleString()} downloads</div></div></div>`).join("");
+            $$("#mres .fitem").forEach(e=>e.onclick=()=>{$$("#mres .fitem").forEach(f=>f.classList.remove("sel"));e.classList.add("sel");pickPack(r[+e.dataset.i])})}
+          catch(e){stat("Problem: "+(e.message==="NO_CF_KEY"?"add your CurseForge API key above":e.message));$("#mres").innerHTML=""}};
+        const pickPack=async x=>{if(!$("#nn").value.trim())$("#nn").value=x.title;$("#mver").innerHTML=`<div class="faint">Loading versions…</div>`;NS.pick=null;
+          try{const v=await api(cf?`curseforge/files?id=${x.id}`:`modrinth/versions?id=${enc(x.id)}`);
+            $("#mver").innerHTML=`<b style="font-weight:500">${esc(x.title)}</b><div class="caps" style="margin:10px 0 4px">Version</div><select id="mvs" style="width:100%">${v.map((f,i)=>`<option value="${i}">${esc(f.name||f.number)} · MC ${esc((f.mc||[]).filter(g=>/^\d/.test(g)).join(", "))}${cf?(f.server_pack?" · server pack":" · no server pack"):""}</option>`).join("")}</select>
+              <div class="help" style="margin-top:10px">${cf?"Packs with a server pack install exactly as the author intended. Without one, Server Smithy downloads the mod list itself.":"Client-only mods (shaders, minimaps…) are skipped automatically."}</div>`;
+            const set=()=>{const f=v[+$("#mvs").value];NS.pick=cf?{source:"curseforge",mod_id:x.id,file_id:f.id,server_pack:f.server_pack}:{source:"modrinth",url:f.url}};$("#mvs").onchange=set;set();stat("Ready - click Create server")}
+          catch(e){$("#mver").innerHTML=`<span class="bad">${esc(e.message)}</span>`}};
+        $("#mgo").onclick=search;$("#mq").onkeydown=e=>{if(e.key==="Enter")search()};
+        NS.create=async()=>{if(!NS.pick)throw new Error("Pick a modpack and version first");const r=await api("servers/new",{...base(),...NS.pick});after(r.id)};
+      }else{
+        const jar=NS.tab==="jar";
+        pane.innerHTML=`<div class="card" style="text-align:center;padding:40px"><div style="font-size:16px;margin-bottom:10px">${jar?"Pick a server .jar file":"Pick a server pack .zip"}</div>
+          <div class="help" style="margin-bottom:16px">${jar?"Vanilla, Paper, Purpur, Spigot, Fabric, or a Forge/NeoForge installer - Server Smithy recognises it and sets it up. (Mods and client jars are rejected.)":"The \"Server Files\" / server pack zip from a modpack's CurseForge or Modrinth page. Server Smithy unpacks it, installs the mod loader if needed and finds how to start it."}</div>
+          <input type="file" id="nfile" accept="${jar?".jar":".zip"}"><div id="nfn" class="dim" style="margin-top:10px"></div></div>`;
+        $("#nfile").onchange=()=>{const f=$("#nfile").files[0];if(f&&!$("#nn").value.trim())$("#nn").value=f.name.replace(/\.(jar|zip)$/i,"").replace(/[-_]+/g," ")};
+        NS.create=async()=>{const f=$("#nfile").files[0];if(!f)throw new Error("Pick a file first");const b=base();if(!b.name)throw new Error("Give the server a name");stat("Uploading "+f.name+"…");
+          const r=await api(`servers/new-upload?kind=${jar?"jar":"pack"}&name=${enc(f.name)}&server_name=${enc(b.name)}&port=${b.port}&eula=${b.eula?1:0}&ram=${b.max_ram_mb}&save_in=${enc(b.save_in)}`,await f.arrayBuffer(),true);after(r.id)};
+      }
+    };
+    $$("#ntabs .tab").forEach(b=>b.onclick=()=>{NS.tab=b.dataset.nt;NS.pick=null;show()});
+    $("#ncreate").onclick=async()=>{const b=$("#ncreate");b.disabled=true;stat("Creating…");try{await NS.create()}catch(e){stat("Problem: "+e.message);toast(e.message,true)}b.disabled=false};
+    show();
+  });
+}
+
+/* ---------------------------------------------------------------- launchers page */
+async function pageLaunchers(){
+  const list=await run(()=>api("launchers"));if(!list||S.page!=="launchers")return;
+  $("#head").querySelector(".hrow").innerHTML=`<div><h1>Launchers</h1><div class="sub" style="max-width:820px">Pick the launcher you play with. Its button goes in the <b>Play</b> pull-out on every server's page, and Server Smithy finds the matching pack there. Server Smithy only opens the launcher - you sign in inside the launcher itself, so Server Smithy never sees your account or password.</div></div>`;
+  $("#body").innerHTML=list.map(l=>`<div class="card"><div class="srow" style="border:none;padding:0"><div class="l"><b style="font-size:15px">${esc(l.name)}</b><small class="${l.found?"good":""}">${l.found?"Installed · "+esc(l.path):"Not found"}</small><small>${esc(l.tip)}</small></div>
+     <label class="chk"><input type="radio" name="mainl" value="${l.id}" ${l.main?"checked":""}> Main launcher</label>
+     ${l.found?`<button data-open="${l.id}">Open</button>`:`<a href="${esc(l.get)}" target="_blank"><button>Get it</button></a>`}<button class="ghost" data-pick="${l.id}">Choose…</button></div></div>`).join("");
+  $$("input[name=mainl]").forEach(r=>r.onchange=()=>run(async()=>{await api("launchers",{main:r.value});toast("Main launcher set")}));
+  $$("[data-open]").forEach(b=>b.onclick=()=>run(()=>api("launchers/open",{id:b.dataset.open})));
+  $$("[data-pick]").forEach(b=>b.onclick=()=>modal(`<h2>Where is it?</h2><div class="form"><label>Program file</label><input id="lp" placeholder="C:\\...\\Launcher.exe"></div><div class="help" style="margin-top:8px">Paste the full path to the launcher's .exe (right-click its shortcut > Open file location).</div>
+    <div class="actions"><button data-x>Cancel</button><button class="silver" data-ok>Save</button></div>`,(m,c)=>{m.querySelector("[data-x]").onclick=c;m.querySelector("[data-ok]").onclick=()=>run(async()=>{await api("launchers",{id:b.dataset.pick,path:$("#lp").value});c();pageLaunchers()})}));
+}
+/* ---------------------------------------------------------------- play pull-out */
+async function playDrawer(){
+  if($("#play")){$("#play").remove();return}
+  const d=document.createElement("div");d.id="play";d.className="playdrawer";d.innerHTML=`<div class="empty">Loading…</div>`;document.body.appendChild(d);
+  const [info,st]=await Promise.all([run(()=>api(`s/${SID()}/play`)),run(()=>api("settings"))]);if(!info||!$("#play"))return;
+  const main=info.launchers.find(l=>l.id===info.main_launcher);const ov=st.overlay||{};
+  d.innerHTML=`<div class="row"><span class="mich" style="letter-spacing:.06em">PLAY</span><span class="spacer"></span><button class="ghost" id="pclose">✕</button></div>
+   <div class="caps" style="margin-top:14px">Your launcher</div>
+   ${main?`<div class="row" style="margin-top:6px"><b style="font-weight:500;flex:1">${esc(main.name)}</b><span class="${main.found?"good":"bad"}" style="font-size:12px">${main.found?"installed":"not found"}</span></div><button class="silver" id="popen" style="width:100%;margin-top:8px" ${main.found?"":"disabled"}>Open ${esc(main.name)}</button>`
+     :`<div class="dim" style="margin-top:6px">No main launcher picked yet.</div>`}
+   <button class="ghost small" id="plaunch" style="margin-top:4px">Pick launchers…</button>
+   <div class="caps" style="margin-top:16px">Join address</div>
+   ${info.addresses.map(a=>`<div style="margin-top:6px"><div class="dim" style="font-size:12px">${esc(a.label)}</div><div class="row"><b style="font-family:var(--mono);font-weight:400;flex:1;word-break:break-all">${esc(a.addr)}</b><button class="small" data-copy="${esc(a.addr)}">Copy</button></div>${a.note?`<div class="faint" style="font-size:12px">${esc(a.note)}</div>`:""}</div>`).join("")}
+   ${main?`<div class="caps" style="margin-top:16px">${esc(main.name)} pack for this server</div><select id="pinst" style="width:100%;margin-top:6px"><option>Looking…</option></select>
+     <button id="pmp" style="width:100%;margin-top:8px">Add to its Multiplayer list</button>`:""}
+   <button id="pjoin" style="width:100%;margin-top:16px">Copy join info (any launcher)</button>
+   <div class="help" style="margin-top:4px">Copies everything a player needs - the pack, Minecraft and loader versions and the address - with steps. Paste it into a message to a friend.</div>
+   <div class="caps" style="margin-top:18px">Overlay</div>
+   <div class="help" style="margin:4px 0 8px">A see-through panel over Minecraft with your servers' status, players and chat.</div>
+   <label class="chk">${sw("oon",ov.enabled)} Show the overlay</label>
+   <select id="omode" style="width:100%;margin-top:8px"><option value="auto" ${ov.mode==="auto"?"selected":""}>Automatically while Minecraft is open</option><option value="show" ${ov.mode==="show"?"selected":""}>Always</option><option value="hide" ${ov.mode==="hide"?"selected":""}>Hidden</option></select>
+   <div style="display:flex;flex-direction:column;gap:6px;margin-top:8px"><label class="chk">${sw("opl",ov.players!==false)} Players</label><label class="chk">${sw("och",ov.chat!==false)} Chat (last <input id="ocl" type="number" min="0" max="20" value="${ov.chat_lines??5}" style="width:58px"> lines)</label>
+   <label class="chk">${sw("ost",ov.show_stopped)} Also list stopped servers</label><label class="chk">${sw("olk",ov.locked)} Lock position (otherwise drag it)</label></div>
+   <div class="row" style="margin-top:8px">See-through: <input id="oop" type="range" min="30" max="100" value="${Math.round((ov.opacity??0.82)*100)}" style="flex:1"></div>
+   <div class="row" style="margin-top:8px"><button class="small" id="otr">Move to top-right corner</button></div>`;
+  $("#pclose").onclick=()=>d.remove();
+  $("#plaunch").onclick=()=>{d.remove();openPage("launchers")};
+  if($("#popen"))$("#popen").onclick=()=>run(async()=>{await api("launchers/open",{id:main.id});toast("Opening "+main.name)});
+  $$("#play [data-copy]").forEach(b=>b.onclick=()=>navigator.clipboard?.writeText(b.dataset.copy).then(()=>toast("Copied "+b.dataset.copy)));
+  $("#pjoin").onclick=()=>run(async()=>{const r=await api(`s/${SID()}/join-info`);await navigator.clipboard.writeText(r.text);toast("Copied join info")});
+  if(main){const inst=await run(()=>api(`s/${SID()}/instances?launcher=${main.id}`))||[];const sel=$("#pinst");
+    if(sel){sel.innerHTML=inst.length?inst.map(i=>`<option value="${esc(i.path)}" ${i.path===info.instance||(!info.instance&&i.match)?"selected":""}>${esc(i.name)}${i.match?" ★":""}</option>`).join(""):`<option value="">No packs found in ${esc(main.name)}</option>`;
+      sel.onchange=()=>run(()=>api(`s/${SID()}/play-instance`,{path:sel.value}));
+      $("#pmp").onclick=()=>run(async()=>{if(!sel.value)throw new Error("Install the pack in your launcher first");const a=info.addresses[info.addresses.length>1?1:0].addr;const r=await api(`s/${SID()}/multiplayer`,{path:sel.value,address:a});toast(r.note)})}}
+  const ovset=b=>run(()=>api("overlay/set",b));
+  $("#oon").onchange=e=>ovset({enabled:e.target.checked});
+  $("#omode").onchange=e=>ovset({mode:e.target.value});
+  $("#opl").onchange=e=>ovset({players:e.target.checked});$("#och").onchange=e=>ovset({chat:e.target.checked});$("#ocl").onchange=e=>ovset({chat_lines:+e.target.value});
+  $("#ost").onchange=e=>ovset({show_stopped:e.target.checked});$("#olk").onchange=e=>ovset({locked:e.target.checked});
+  $("#oop").onchange=e=>ovset({opacity:+e.target.value/100});
+  $("#otr").onclick=()=>run(async()=>{await api("overlay/set",{x:null,y:null});toast("Moved")});
+}
+
+/* ---------------------------------------------------------------- boot */
+(async function boot(){
+  try{await api("tz",{offset:-new Date().getTimezoneOffset()})}catch(e){if(S.loginShown)return}
+  shell();await refreshState();if(!S.state)return;
+  if(!S.state.servers.length){$("#head").innerHTML="";$("#body").innerHTML=`<div class="empty" style="margin-top:12vh"><img src="/logo.png?v=3" width="96"><h2 class="mich" style="font-weight:400;margin:16px 0 8px">SERVER SMITHY</h2>Click <b>New server</b> to make one, or <b>Settings → Add existing server folder</b>.</div>`}
+  setInterval(refreshState,2500);
+  setTimeout(()=>api("update-check").then(u=>{if(u.newer)toast(`Server Smithy ${u.latest} is available - Settings → Update the app`)}).catch(()=>{}),4000);
+  setInterval(()=>{if(S.sel)pollConsole()},700);
+})();
+</script>
+</body>
+</html>

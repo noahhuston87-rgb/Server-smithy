@@ -1,0 +1,104 @@
+name: Build & release
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust toolchain
+        run: rustup toolchain install stable --profile minimal
+
+      - name: Test
+        run: cargo test --release
+
+      - name: Build
+        run: cargo build --release
+
+      - name: Collect the app
+        shell: cmd
+        run: |
+          mkdir dist
+          copy /y "target\release\server-smithy.exe" "dist\Server-Smithy.exe"
+
+      - name: Make the installer
+        continue-on-error: true
+        shell: cmd
+        run: |
+          set "STAGE=%CD%\installer\stage"
+          mkdir "%STAGE%"
+          copy /y "target\release\server-smithy.exe" "%STAGE%\ServerSmithy.exe"
+          copy /y "installer\install.cmd" "%STAGE%\install.cmd"
+          copy /y "installer\uninstall.cmd" "%STAGE%\uninstall.cmd"
+          copy /y "README.txt" "%STAGE%\README.txt"
+          copy /y "assets\anvil.ico" "%STAGE%\anvil.ico"
+          set "SED=%CD%\installer\smithy.sed"
+          set "OUT=%CD%\dist\ServerSmithy-Setup.exe"
+          (
+            echo [Version]
+            echo Class=IEXPRESS
+            echo SEDVersion=3
+            echo [Options]
+            echo PackagePurpose=InstallApp
+            echo ShowInstallProgramWindow=0
+            echo HideExtractAnimation=1
+            echo UseLongFileName=1
+            echo InsideCompressed=0
+            echo CAB_FixedSize=0
+            echo CAB_ResvCodeSigning=0
+            echo RebootMode=N
+            echo InstallPrompt=Install Server Smithy?
+            echo DisplayLicense=
+            echo FinishMessage=
+            echo TargetName=%OUT%
+            echo FriendlyName=Server Smithy Setup
+            echo AppLaunched=cmd.exe /c install.cmd
+            echo PostInstallCmd=^<None^>
+            echo AdminQuietInstCmd=
+            echo UserQuietInstCmd=
+            echo SourceFiles=SourceFiles
+            echo [Strings]
+            echo FILE0="install.cmd"
+            echo FILE1="ServerSmithy.exe"
+            echo FILE2="uninstall.cmd"
+            echo FILE3="README.txt"
+            echo FILE4="anvil.ico"
+            echo [SourceFiles]
+            echo SourceFiles0=%STAGE%\
+            echo [SourceFiles0]
+            echo %%FILE0%%=
+            echo %%FILE1%%=
+            echo %%FILE2%%=
+            echo %%FILE3%%=
+            echo %%FILE4%%=
+          ) > "%SED%"
+          "%SystemRoot%\System32\iexpress.exe" /N /Q "%SED%"
+          if not exist "%OUT%" exit /b 1
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: server-smithy-windows
+          path: dist/*
+
+      - name: Publish release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          generate_release_notes: true
+          body: |
+            ⚠️ **Testing phase** - keep backups of your worlds.
+            ⚠️ **Port forwarding is still up to you** - see the README for how to open your ports.
+
+            **Already have Server Smithy 3.1 or newer?** Settings → Update the app… → *Update from GitHub*.
+            **Coming from 3.0 / the Java app?** Run `Update Server Smithy.bat` from the repo once, or download `Server-Smithy.exe` below.

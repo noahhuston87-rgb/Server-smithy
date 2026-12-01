@@ -1,0 +1,202 @@
+//! Built-in lists: console commands, game rules, server.properties settings.
+
+use crate::json::Json;
+
+/// (name, template, description). {placeholders} become fill-in fields.
+/// Placeholder kinds by name: player, target -> online player picker; mode -> gamemode; others free text.
+pub const COMMANDS: &[(&str, &str, &str, &str)] = &[
+    ("Players", "Say to everyone", "say {message}", "Broadcast a message in chat"),
+    ("Players", "Private message", "tell {player} {message}", "Whisper to one player"),
+    ("Players", "List players", "list", "Show who is online"),
+    ("Players", "Kick", "kick {player} {reason}", "Remove a player from the server"),
+    ("Players", "Ban", "ban {player} {reason}", "Ban a player"),
+    ("Players", "Unban", "pardon {player}", "Remove a ban"),
+    ("Players", "Ban IP", "ban-ip {player}", "Ban a player's IP address"),
+    ("Players", "Make operator", "op {player}", "Give admin rights"),
+    ("Players", "Remove operator", "deop {player}", "Take away admin rights"),
+    ("Players", "Whitelist add", "whitelist add {player}", "Allow a player when whitelist is on"),
+    ("Players", "Whitelist remove", "whitelist remove {player}", ""),
+    ("Players", "Whitelist on", "whitelist on", ""),
+    ("Players", "Whitelist off", "whitelist off", ""),
+    ("Players", "Game mode", "gamemode {mode} {player}", "survival / creative / adventure / spectator"),
+    ("Players", "Teleport to player", "tp {player} {target}", "Move one player to another"),
+    ("Players", "Teleport to coordinates", "tp {player} {x} {y} {z}", ""),
+    ("Players", "Kill", "kill {player}", ""),
+    ("Players", "Clear inventory", "clear {player}", ""),
+    ("Items & effects", "Give item", "give {player} {item} {count}", "e.g. minecraft:diamond 64"),
+    ("Items & effects", "Give effect", "effect give {player} {effect} {seconds} {level}", "1.13+; e.g. minecraft:speed"),
+    ("Items & effects", "Clear effects", "effect clear {player}", "1.13+"),
+    ("Items & effects", "Give XP levels", "experience add {player} {levels} levels", "1.13+ (1.12: xp {levels}L {player})"),
+    ("Items & effects", "Enchant held item", "enchant {player} {enchantment} {level}", ""),
+    ("World", "Set time day", "time set day", ""),
+    ("World", "Set time night", "time set night", ""),
+    ("World", "Clear weather", "weather clear", ""),
+    ("World", "Rain", "weather rain", ""),
+    ("World", "Thunder", "weather thunder", ""),
+    ("World", "Difficulty", "difficulty {difficulty}", "peaceful / easy / normal / hard"),
+    ("World", "Set world spawn", "setworldspawn {x} {y} {z}", ""),
+    ("World", "Set player spawn", "spawnpoint {player} {x} {y} {z}", ""),
+    ("World", "Game rule", "gamerule {rule} {value}", ""),
+    ("World", "World border size", "worldborder set {size}", ""),
+    ("World", "Kill dropped items", "kill @e[type=item]", "Clears lag from items on the ground"),
+    ("World", "Seed", "seed", ""),
+    ("Server", "Save world", "save-all", ""),
+    ("Server", "Save off", "save-off", ""),
+    ("Server", "Save on", "save-on", ""),
+    ("Server", "Reload datapacks", "reload", ""),
+    ("Server", "TPS (Forge)", "forge tps", "Ticks per second, Forge servers"),
+    ("Server", "TPS (Paper)", "tps", "Paper/Spigot"),
+    ("Server", "Stop server", "stop", ""),
+];
+
+pub fn commands_json(custom: &Json) -> Json {
+    let mut v: Vec<Json> = COMMANDS
+        .iter()
+        .map(|(g, n, t, d)| Json::obj().with("group", *g).with("name", *n).with("template", *t).with("desc", *d).with("custom", false))
+        .collect();
+    if let Some(a) = custom.as_arr() {
+        for c in a {
+            v.push(c.clone().with("group", "My commands").with("custom", true));
+        }
+    }
+    Json::Arr(v)
+}
+
+/// (rule, type, description, min minor version)
+pub const GAMERULES: &[(&str, &str, &str, u32)] = &[
+    ("keepInventory", "bool", "Keep items and XP after death", 4),
+    ("doDaylightCycle", "bool", "Time of day advances", 6),
+    ("doWeatherCycle", "bool", "Weather changes", 11),
+    ("doMobSpawning", "bool", "Mobs spawn naturally", 4),
+    ("mobGriefing", "bool", "Creepers/Endermen can change blocks", 4),
+    ("doFireTick", "bool", "Fire spreads", 4),
+    ("doMobLoot", "bool", "Mobs drop items", 4),
+    ("doTileDrops", "bool", "Blocks drop items", 4),
+    ("naturalRegeneration", "bool", "Health regenerates from food", 6),
+    ("doInsomnia", "bool", "Phantoms spawn", 15),
+    ("doImmediateRespawn", "bool", "Skip the death screen", 15),
+    ("drowningDamage", "bool", "Drowning hurts", 15),
+    ("fallDamage", "bool", "Falling hurts", 15),
+    ("fireDamage", "bool", "Fire hurts", 15),
+    ("freezeDamage", "bool", "Powder snow hurts", 17),
+    ("doPatrolSpawning", "bool", "Pillager patrols", 15),
+    ("doTraderSpawning", "bool", "Wandering traders", 15),
+    ("announceAdvancements", "bool", "Announce advancements in chat", 12),
+    ("showDeathMessages", "bool", "Show death messages", 8),
+    ("commandBlockOutput", "bool", "Command blocks report to ops", 4),
+    ("sendCommandFeedback", "bool", "Players see command results", 8),
+    ("logAdminCommands", "bool", "Log admin commands", 8),
+    ("reducedDebugInfo", "bool", "Hide coordinates in F3", 8),
+    ("spectatorsGenerateChunks", "bool", "Spectators load new chunks", 12),
+    ("disableElytraMovementCheck", "bool", "Disable elytra speed checks", 12),
+    ("forgiveDeadPlayers", "bool", "Angry mobs forgive when you die", 16),
+    ("universalAnger", "bool", "Angered neutral mobs attack everyone", 16),
+    ("randomTickSpeed", "int", "Crop/plant growth speed (default 3)", 8),
+    ("spawnRadius", "int", "Spawn area radius (default 10)", 9),
+    ("maxEntityCramming", "int", "Entities in one block before damage", 11),
+    ("playersSleepingPercentage", "int", "% of players who must sleep to skip night", 17),
+    ("maxCommandChainLength", "int", "Command chain limit", 12),
+];
+
+pub fn gamerules_json(minor: u32) -> Json {
+    Json::Arr(
+        GAMERULES
+            .iter()
+            .filter(|g| minor >= g.3)
+            .map(|(n, t, d, _)| Json::obj().with("name", *n).with("type", *t).with("desc", *d))
+            .collect(),
+    )
+}
+
+/// (key, group, type, label/description). type: bool | int | text | choice:a,b,c
+pub const SETTINGS: &[(&str, &str, &str, &str)] = &[
+    ("motd", "General", "text", "Message shown in the server list"),
+    ("max-players", "General", "int", "Maximum players"),
+    ("server-port", "General", "int", "Port (also set on the Launch tab)"),
+    ("online-mode", "General", "bool", "Check accounts with Mojang (turn off only for offline/LAN play)"),
+    ("white-list", "General", "bool", "Only whitelisted players can join"),
+    ("enforce-whitelist", "General", "bool", "Kick players removed from the whitelist"),
+    ("enable-status", "General", "bool", "Show in the server list"),
+    ("hide-online-players", "General", "bool", "Hide the player list in the server browser"),
+    ("gamemode", "Gameplay", "choice:survival,creative,adventure,spectator", "Default game mode"),
+    ("force-gamemode", "Gameplay", "bool", "Put players in the default mode when they join"),
+    ("difficulty", "Gameplay", "choice:peaceful,easy,normal,hard", "Difficulty"),
+    ("hardcore", "Gameplay", "bool", "Hardcore (players are banned on death)"),
+    ("pvp", "Gameplay", "bool", "Players can hurt each other"),
+    ("allow-flight", "Gameplay", "bool", "Allow flying (needed for many mods; stops 'flying is not enabled' kicks)"),
+    ("allow-nether", "Gameplay", "bool", "Nether is enabled"),
+    ("spawn-monsters", "Gameplay", "bool", "Monsters spawn"),
+    ("spawn-animals", "Gameplay", "bool", "Animals spawn"),
+    ("spawn-npcs", "Gameplay", "bool", "Villagers spawn"),
+    ("spawn-protection", "Gameplay", "int", "Blocks around spawn only ops can edit (0 = off)"),
+    ("enable-command-block", "Gameplay", "bool", "Command blocks work"),
+    ("player-idle-timeout", "Gameplay", "int", "Kick idle players after N minutes (0 = never)"),
+    ("level-name", "World", "text", "World folder name"),
+    ("level-seed", "World", "text", "Seed for new worlds"),
+    ("level-type", "World", "text", "World type (minecraft:normal, minecraft:flat, ...)"),
+    ("generate-structures", "World", "bool", "Villages, temples, etc."),
+    ("max-world-size", "World", "int", "World border radius"),
+    ("max-build-height", "World", "int", "Build height (old versions)"),
+    ("view-distance", "Performance", "int", "View distance in chunks"),
+    ("simulation-distance", "Performance", "int", "Simulation distance in chunks (1.18+)"),
+    ("max-tick-time", "Performance", "int", "Watchdog: ms per tick before crash (-1 = off)"),
+    ("network-compression-threshold", "Performance", "int", "Packet compression threshold"),
+    ("entity-broadcast-range-percentage", "Performance", "int", "Entity visibility range %"),
+    ("sync-chunk-writes", "Performance", "bool", "Safer but slower chunk saving"),
+    ("server-ip", "Network", "text", "Bind address (leave empty)"),
+    ("prevent-proxy-connections", "Network", "bool", "Block VPN/proxy connections"),
+    ("rate-limit", "Network", "int", "Packets per second limit (0 = off)"),
+    ("enable-query", "Network", "bool", "GameSpy query"),
+    ("enable-rcon", "Network", "bool", "Remote console"),
+    ("rcon.port", "Network", "int", "RCON port"),
+    ("rcon.password", "Network", "text", "RCON password"),
+    ("op-permission-level", "Permissions", "int", "Default op level (1-4)"),
+    ("function-permission-level", "Permissions", "int", "Function permission level"),
+    ("broadcast-console-to-ops", "Permissions", "bool", "Ops see console command output"),
+    ("broadcast-rcon-to-ops", "Permissions", "bool", "Ops see RCON output"),
+    ("resource-pack", "Resource pack", "text", "Resource pack URL"),
+    ("resource-pack-sha1", "Resource pack", "text", "Resource pack SHA-1"),
+    ("require-resource-pack", "Resource pack", "bool", "Kick players who decline it"),
+];
+
+/// server.properties difficulty can be a name (1.14+) or a number (older versions).
+pub fn difficulty_name(v: &str) -> &'static str {
+    match v.trim().to_lowercase().as_str() {
+        "0" | "peaceful" => "peaceful",
+        "1" | "easy" => "easy",
+        "3" | "hard" => "hard",
+        _ => "normal",
+    }
+}
+
+pub fn difficulty_num(v: &str) -> u8 {
+    match difficulty_name(v) {
+        "peaceful" => 0,
+        "easy" => 1,
+        "hard" => 3,
+        _ => 2,
+    }
+}
+
+pub fn settings_json(entries: &[(String, String)]) -> Json {
+    let mut v: Vec<Json> = Vec::new();
+    for (k, g, t, d) in SETTINGS {
+        let present = entries.iter().find(|(a, _)| a == k);
+        v.push(
+            Json::obj()
+                .with("key", *k)
+                .with("group", *g)
+                .with("type", *t)
+                .with("desc", *d)
+                .with("value", present.map(|p| if *k == "difficulty" { difficulty_name(&p.1).to_string() } else { p.1.clone() }))
+                .with("present", present.is_some()),
+        );
+    }
+    for (k, val) in entries {
+        if !SETTINGS.iter().any(|s| s.0 == k) {
+            let t = if val == "true" || val == "false" { "bool" } else if val.parse::<i64>().is_ok() { "int" } else { "text" };
+            v.push(Json::obj().with("key", k.as_str()).with("group", "Other").with("type", t).with("desc", "").with("value", val.as_str()).with("present", true));
+        }
+    }
+    Json::Arr(v)
+}

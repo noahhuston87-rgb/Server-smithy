@@ -1,0 +1,751 @@
+//! Self-repair: checks a server before it starts and fixes common problems by itself.
+//!
+//! Before every start:
+//!   * the launch files are there (server jar, or Forge/NeoForge and all its libraries);
+//!     if not, the mod loader is reinstalled and the server starts when that's done
+//!   * the right Java is installed; if not, it's downloaded and the server starts after
+//!   * broken (empty / half-downloaded) mod jars are moved to `broken-mods`
+//!   * client-only mods (shaders, minimaps' render parts, menus, loading screens...) are
+//!     moved to `client-only`, read from each mod's own info file plus a known list
+//!   * two copies of the same mod: the older one is moved to `duplicate-mods`
+//!   * nothing else is running on the port
+//!
+//! After a crash during startup, the crash report is read: mods that tried to load
+//! client-only game code are moved to `client-only`, broken jars to `broken-mods`,
+//! and the server is started again. Nothing is ever deleted, and a mod the user puts
+//! back by hand is left alone from then on.
+
+use crate::app::App;
+use crate::json::Json;
+use crate::server::{Server, Status};
+use crate::util;
+use crate::zip::ZipReader;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock};
+
+static APP: OnceLock<Arc<App>> = OnceLock::new();
+static BUSY: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+pub fn init(app: &Arc<App>) {
+    let _ = APP.set(app.clone());
+}
+
+fn app() -> Option<&'static Arc<App>> {
+    APP.get()
+}
+
+pub fn enabled(s: &Server) -> bool {
+    s.p().bool_or("self_repair", true)
+}
+
+fn say(s: &Server, m: &str) {
+    s.note(&format!("[Self-check] {}", m));
+}
+
+// ---------------------------------------------------------------- shared ports
+/// Servers may share a port; only one of them can be up at a time.
+pub fn claim_port(s: &Arc<Server>) -> Result<(), String> {
+    let Some(app) = app() else { return Ok(()) };
+    let port = s.port();
+    for o in app.list() {
+        if o.id == s.id || o.port() != port {
+            continue;
+        }
+        if o.is_running() || o.status() == Status::Installing {
+            return Err(format!(
+                "Port {} is being used by \"{}\" right now. Servers that share a port take turns - stop \"{}\" first, then start this one.",
+                port,
+                o.name(),
+                o.name()
+            ));
+        }
+        let was_sleeping = {
+            let mut rt = o.rt.lock().unwrap();
+            let w = rt.sleeping;
+            rt.sleeping = false;
+            w
+        };
+        if was_sleeping {
+            o.note(&format!("Stopped sleeping: \"{}\" is starting on the same port ({}).", s.name(), port));
+            std::thread::sleep(std::time::Duration::from_millis(700));
+        }
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------- mod info
+#[derive(Clone, Default)]
+struct ModInfo {
+    ids: Vec<String>,
+    client_only: Option<String>, // reason
+    broken: bool,
+}
+
+/// Mods that only change what the player sees or hears. Server packs often ship them by mistake.
+const CLIENT_ONLY: &[&str] = &[
+    "oculus", "iris", "sodium", "embeddium", "rubidium", "magnesium", "optifine", "optifabric", "sodiumextra", "sodium_extra",
+    "rubidium_extra", "embeddiumplus", "embeddium_extra", "reeses_sodium_options", "sodiumoptionsapi", "sodiumdynamiclights", "indium",
+    "entityculling", "entity_texture_features", "entity_model_features", "cullleaves", "continuity", "lambdynlights", "dynamiclights",
+    "dynamiclightsreforged", "notenoughanimations", "skinlayers3d", "fancymenu", "drippyloadingscreen", "custommainmenu", "betterf3",
+    "controlling", "mousetweaks", "ambientsounds", "soundphysics", "sound_physics_remastered", "presencefootsteps", "legendarytooltips",
+    "equipmentcompare", "toastcontrol", "chat_heads", "blur", "catalogue", "rrls", "betterthirdperson", "shouldersurfing",
+    "firstperson", "firstpersonmod", "citresewn", "colorwheel", "colorwheel_patcher", "fpsreducer", "betterfpsdist", "enhancedvisuals",
+    "torohealth", "neat", "clienttweaks", "smoothswapping", "itemborders", "visuality", "effectual", "particular", "betterbiomeblend",
+    "betterclouds", "chunkanimator", "fallingleaves", "immediatelyfast", "euphoria_patcher", "resourcepackoverrides", "packmenu",
+    "defaultoptions", "loadingscreens", "mainmenucredits", "textrues_embeddium_options", "zoomify", "okzoomer", "wi_zoom", "logical_zoom",
+    "inventoryhud", "appleskin_client", "betteradvancements", "justzoom", "torchmaster_client", "panorama", "seamless_loading_screen",
+    "konkrete", "loadmyresources", "screenshot_viewer", "auroras", "blockrunner", "sounds", "extrasounds", "dripsounds", "dynamicsurroundings",
+    "dsurround", "creativecore_client", "imblocker", "modmenu", "pickupnotifier", "bettermodsbutton", "nofog", "clearwater",
+];
+
+fn known_client_only(id_or_file: &str) -> bool {
+    let l = id_or_file.to_lowercase();
+    CLIENT_ONLY.iter().any(|c| l == *c)
+}
+
+/// First chunk of a file name, like "oculus" from "oculus-mc1.20.1-1.6.9.jar".
+fn file_stem_key(file: &str) -> String {
+    let l = file.to_lowercase();
+    let base = l.trim_end_matches(".disabled").trim_end_matches(".jar");
+    let mut out = String::new();
+    for part in base.split(['-', '+', ' ']) {
+        if part.chars().next().map(|c| c.is_ascii_digit()).unwrap_or(true) || part.starts_with("mc1") || part == "forge" || part == "fabric" || part == "neoforge" {
+            break;
+        }
+        if !out.is_empty() {
+            out.push('_');
+        }
+        out.push_str(part);
+    }
+    out
+}
+
+fn toml_values(text: &str, key: &str) -> Vec<String> {
+    let mut v = vec![];
+    for l in text.lines() {
+        let t = l.trim();
+        if let Some(rest) = t.strip_prefix(key) {
+            let rest = rest.trim_start();
+            if let Some(val) = rest.strip_prefix('=') {
+                let val = val.trim().trim_matches('"').trim_matches('\'').to_string();
+                v.push(val);
+            }
+        }
+    }
+    v
+}
+
+fn read_mod(path: &Path) -> ModInfo {
+    let mut info = ModInfo::default();
+    let len = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+    let mut z = match ZipReader::open(path) {
+        Ok(z) if len > 0 => z,
+        _ => {
+            info.broken = true;
+            return info;
+        }
+    };
+    // Fabric / Quilt
+    if let Some(t) = z.read_name("fabric.mod.json").and_then(|b| String::from_utf8(b).ok()).and_then(|t| Json::parse(&t).ok()) {
+        info.ids.push(t.str_or("id", ""));
+        if t.str_or("environment", "*") == "client" {
+            info.client_only = Some("its info file says it's client-only (environment: client)".into());
+        }
+    }
+    if let Some(t) = z.read_name("quilt.mod.json").and_then(|b| String::from_utf8(b).ok()).and_then(|t| Json::parse(&t).ok()) {
+        if let Some(q) = t.get("quilt_loader") {
+            info.ids.push(q.str_or("id", ""));
+        }
+        if t.get("minecraft").map(|m| m.str_or("environment", "*")).as_deref() == Some("client") {
+            info.client_only = Some("its info file says it's client-only".into());
+        }
+    }
+    // Forge / NeoForge
+    for f in ["META-INF/mods.toml", "META-INF/neoforge.mods.toml"] {
+        if let Some(t) = z.read_name(f).and_then(|b| String::from_utf8(b).ok()) {
+            info.ids.extend(toml_values(&t, "modId").into_iter().filter(|i| !["minecraft", "forge", "neoforge"].contains(&i.as_str())));
+            if toml_values(&t, "clientSideOnly").iter().any(|v| v == "true") {
+                info.client_only = Some("its info file says it's client-only (clientSideOnly)".into());
+            }
+            // A required dependency on Minecraft itself that's marked CLIENT means client-only.
+            let mut block_mc = false;
+            for l in t.lines() {
+                let l = l.trim();
+                if l.starts_with("[[") {
+                    block_mc = false;
+                }
+                if let Some(v) = l.strip_prefix("modId").map(|r| r.trim_start().trim_start_matches('=').trim().trim_matches('"').to_string()) {
+                    block_mc = v == "minecraft" || v == "forge" || v == "neoforge";
+                }
+                if block_mc && l.starts_with("side") && l.contains("\"CLIENT\"") {
+                    info.client_only = Some("it only declares the client side".into());
+                }
+            }
+        }
+    }
+    // Forge 1.12 and older
+    if info.ids.is_empty() {
+        if let Some(t) = z.read_name("mcmod.info").and_then(|b| String::from_utf8(b).ok()) {
+            let txt = t.replace(['\n', '\r'], " ");
+            let mut rest = txt.as_str();
+            while let Some(i) = rest.find("\"modid\"") {
+                rest = &rest[i + 7..];
+                if let Some(q1) = rest.find('"') {
+                    let r2 = &rest[q1 + 1..];
+                    if let Some(q2) = r2.find('"') {
+                        info.ids.push(r2[..q2].to_string());
+                        rest = &r2[q2..];
+                    }
+                }
+            }
+        }
+    }
+    info.ids.retain(|i| !i.is_empty());
+    if info.client_only.is_none() {
+        let file = path.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
+        if info.ids.iter().any(|i| known_client_only(i)) || known_client_only(&file_stem_key(&file)) {
+            info.client_only = Some("it's a known client-only mod (graphics, menus, sounds or HUD)".into());
+        }
+    }
+    info
+}
+
+/// Mod scan results are cached by file name + size + time, so big packs stay quick.
+fn scan_mods(s: &Server) -> Vec<(PathBuf, ModInfo)> {
+    let dir = s.dir().join("mods");
+    let cache_path = s.root.join("smithy-modscan.json");
+    let cache = util::read_string(&cache_path).and_then(|t| Json::parse(&t).ok()).unwrap_or_else(Json::obj);
+    let mut new_cache = Json::obj();
+    let mut out = vec![];
+    let Ok(rd) = std::fs::read_dir(&dir) else { return out };
+    for e in rd.flatten() {
+        let p = e.path();
+        let f = e.file_name().to_string_lossy().into_owned();
+        if !f.to_lowercase().ends_with(".jar") || !p.is_file() {
+            continue;
+        }
+        let sig = format!("{}|{}", e.metadata().map(|m| m.len()).unwrap_or(0), util::mtime_secs(&p));
+        let info = match cache.get(&f).filter(|c| c.str_or("sig", "") == sig) {
+            Some(c) => ModInfo {
+                ids: c.get("ids").and_then(|a| a.as_arr()).map(|a| a.iter().filter_map(|x| x.as_str().map(|s| s.to_string())).collect()).unwrap_or_default(),
+                client_only: c.get("client").and_then(|x| x.as_str()).map(|x| x.to_string()),
+                broken: c.bool_or("broken", false),
+            },
+            None => read_mod(&p),
+        };
+        let mut c = Json::obj().with("sig", sig).with("ids", Json::Arr(info.ids.iter().map(|i| Json::from(i.as_str())).collect())).with("broken", info.broken);
+        if let Some(r) = &info.client_only {
+            c.set("client", r.as_str());
+        }
+        new_cache.set(&f, c);
+        out.push((p, info));
+    }
+    let _ = util::write_atomic(&cache_path, new_cache.pretty().as_bytes());
+    out
+}
+
+/// Files the user moved back into mods/ after we moved them out: never touch them again.
+fn kept_by_user(s: &Server) -> Vec<String> {
+    s.p().get("mods_keep").and_then(|a| a.as_arr()).map(|a| a.iter().filter_map(|x| x.as_str().map(|s| s.to_lowercase())).collect()).unwrap_or_default()
+}
+
+fn moved_before(s: &Server) -> Vec<String> {
+    s.p().get("mods_auto_moved").and_then(|a| a.as_arr()).map(|a| a.iter().filter_map(|x| x.as_str().map(|s| s.to_lowercase())).collect()).unwrap_or_default()
+}
+
+fn remember(s: &Server, key: &str, file: &str) {
+    let mut p = s.profile.lock().unwrap();
+    let mut list = p.get(key).and_then(|a| a.as_arr()).cloned().unwrap_or_default();
+    if !list.iter().any(|x| x.as_str().map(|v| v.eq_ignore_ascii_case(file)).unwrap_or(false)) {
+        list.push(Json::from(file));
+    }
+    p.set(key, Json::Arr(list));
+}
+
+/// Move a mod out of mods/ into a sibling folder (never deleted). Returns true if moved.
+fn move_mod(s: &Server, path: &Path, folder: &str, why: &str) -> bool {
+    let f = path.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
+    let dest_dir = s.dir().join(folder);
+    let _ = std::fs::create_dir_all(&dest_dir);
+    let readme = dest_dir.join("README - Server Smithy.txt");
+    if !readme.exists() {
+        let _ = std::fs::write(
+            &readme,
+            "Server Smithy moved these mods out of the mods folder so the server can start.\r\n\
+             Nothing was deleted. To use one again, move it back into the mods folder -\r\n\
+             Server Smithy will leave it alone after that.\r\n\r\n\
+             client-only     mods that only work in the game client (players still keep them)\r\n\
+             broken-mods     empty or damaged files (re-download them)\r\n\
+             duplicate-mods  older copies of a mod that was in the folder twice\r\n",
+        );
+    }
+    let mut dest = dest_dir.join(&f);
+    if dest.exists() {
+        dest = dest_dir.join(format!("{}.{}", f, util::now_secs()));
+    }
+    match std::fs::rename(path, &dest) {
+        Ok(()) => {
+            say(s, &format!("Moved {} to the {} folder: {}.", f, folder, why));
+            remember(s, "mods_auto_moved", &f);
+            true
+        }
+        Err(e) => {
+            say(s, &format!("Couldn't move {} ({}).", f, e));
+            false
+        }
+    }
+}
+
+/// Look at the mods folder and fix what's safe to fix. Returns how many files were moved.
+pub fn check_mods(s: &Server) -> usize {
+    if !s.dir().join("mods").is_dir() {
+        return 0;
+    }
+    let mods = scan_mods(s);
+    let before = moved_before(s);
+    let mut keep = kept_by_user(s);
+    // A file we moved before that's back in mods/: the user wants it. Respect that.
+    for (p, _) in &mods {
+        let f = p.file_name().map(|f| f.to_string_lossy().to_lowercase()).unwrap_or_default();
+        if before.contains(&f) && !keep.contains(&f) {
+            remember(s, "mods_keep", &f);
+            keep.push(f.clone());
+            say(s, &format!("{} is back in the mods folder - leaving it there from now on.", f));
+        }
+    }
+    let mut moved = 0;
+    let mut ids: BTreeMap<String, Vec<PathBuf>> = BTreeMap::new();
+    for (p, info) in &mods {
+        let f = p.file_name().map(|f| f.to_string_lossy().to_lowercase()).unwrap_or_default();
+        if keep.contains(&f) {
+            continue;
+        }
+        if info.broken {
+            if move_mod(s, p, "broken-mods", "the file is empty or damaged (re-download it)") {
+                moved += 1;
+            }
+            continue;
+        }
+        if let Some(why) = &info.client_only {
+            if move_mod(s, p, "client-only", why) {
+                moved += 1;
+            }
+            continue;
+        }
+        if let Some(id) = info.ids.first() {
+            ids.entry(id.to_lowercase()).or_default().push(p.clone());
+        }
+    }
+    for (id, mut files) in ids {
+        if files.len() < 2 {
+            continue;
+        }
+        files.sort_by_key(|p| util::mtime_secs(p));
+        let newest = files.pop().unwrap();
+        for old in files {
+            let why = format!("two copies of mod \"{}\"; keeping {}", id, newest.file_name().unwrap_or_default().to_string_lossy());
+            if move_mod(s, &old, "duplicate-mods", &why) {
+                moved += 1;
+            }
+        }
+    }
+    if moved > 0 {
+        s.save_profile();
+    }
+    let missing = util::read_string(&s.dir().join("MISSING_MODS.txt")).map(|t| t.lines().filter(|l| l.to_lowercase().contains(".jar")).count()).unwrap_or(0);
+    if missing > 0 {
+        say(s, &format!("MISSING_MODS.txt lists {} mods that couldn't be downloaded automatically. If players get kicked for missing mods, download those and put them in the mods folder.", missing));
+    }
+    moved
+}
+
+// ---------------------------------------------------------------- launch files
+/// Every library a Forge/NeoForge args file needs is really there.
+fn missing_libraries(dir: &Path, argsfile: &str) -> Vec<String> {
+    let Some(t) = util::read_string(&dir.join(argsfile)) else { return vec![argsfile.to_string()] };
+    let sep = if cfg!(windows) { ';' } else { ':' };
+    let mut miss = vec![];
+    for tok in t.split_whitespace() {
+        for part in tok.split(sep) {
+            let part = part.trim_matches('"');
+            if part.starts_with("libraries/") && part.ends_with(".jar") && !dir.join(part).exists() {
+                miss.push(part.to_string());
+            }
+        }
+    }
+    miss
+}
+
+fn loader_to_install(s: &Server) -> Option<(String, String, String)> {
+    let dir = s.dir();
+    if let Some(m) = crate::jars::modpack_info(&dir) {
+        let l = m.str_or("loader", "");
+        if !l.is_empty() {
+            return Some((l, m.str_or("mc_version", ""), m.str_or("loader_version", "")));
+        }
+    }
+    let p = s.p();
+    let loader = p.str_or("loader", "");
+    let mc = p.str_or("mc_version", "");
+    if !loader.is_empty() && loader != "plugins" && !mc.is_empty() {
+        let loader = if loader == "vanilla" { "vanilla".to_string() } else { loader };
+        return Some((loader, mc, p.str_or("loader_version", "")));
+    }
+    None
+}
+
+/// Run a repair in the background, then start the server when it's done.
+fn repair_then_start(s: &Arc<Server>, what: &str, job: impl FnOnce(&Arc<Server>) -> Result<(), String> + Send + 'static) -> String {
+    {
+        let mut b = BUSY.lock().unwrap();
+        if b.contains(&s.id) {
+            return "Self-repair is already working on this server - it will start by itself when done.".into();
+        }
+        b.push(s.id.clone());
+    }
+    say(s, what);
+    let s2 = s.clone();
+    std::thread::spawn(move || {
+        let r = job(&s2);
+        BUSY.lock().unwrap().retain(|x| x != &s2.id);
+        match r {
+            Ok(()) => {
+                say(&s2, "Repair finished - starting the server.");
+                s2.profile.lock().unwrap().set("doctor_skip_once", true);
+                if let Err(e) = s2.start() {
+                    say(&s2, &format!("Start failed after repair: {}", e));
+                }
+            }
+            Err(e) => say(&s2, &format!("Couldn't repair it automatically: {}", e)),
+        }
+    });
+    format!("Self-repair: {} The server will start by itself when that's done.", what)
+}
+
+fn wait_java(ver: u32) -> Result<(), String> {
+    for _ in 0..900 {
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        let jobs = crate::appops::java_jobs();
+        if let Some(j) = jobs.as_arr().and_then(|a| a.iter().find(|j| j.i64_or("version", 0) == ver as i64).cloned()) {
+            match j.str_or("state", "").as_str() {
+                "done" => return Ok(()),
+                "error" => return Err(j.str_or("msg", "Java download failed")),
+                _ => {}
+            }
+        }
+    }
+    Err("Java download took too long".into())
+}
+
+/// Checks before a start. Err(message) stops this start (a repair may be running and will
+/// start the server when it's done).
+pub fn preflight(s: &Arc<Server>) -> Result<(), String> {
+    claim_port(s)?;
+    if !enabled(s) {
+        return Ok(());
+    }
+    let skip = {
+        let mut p = s.profile.lock().unwrap();
+        let k = p.bool_or("doctor_skip_once", false);
+        if k {
+            p.remove("doctor_skip_once");
+        }
+        k
+    };
+    if BUSY.lock().unwrap().contains(&s.id) {
+        return Err("Self-repair is still working on this server - it will start by itself when done.".into());
+    }
+    let dir = s.dir();
+    if !dir.is_dir() {
+        return Err(format!("The server folder is missing: {}", dir.display()));
+    }
+    let p = s.p();
+    let lt = p.str_or("launch_type", "auto");
+
+    // 1. Launch files.
+    if !skip && lt != "script" {
+        let argsfile = crate::jars::find_args_file(&dir);
+        let jar = p.str_or("jar", "");
+        let has_jar = (!jar.is_empty() && dir.join(&jar).is_file()) || crate::jars::detect_server(&dir).get("jar").is_some();
+        let need_install = match &argsfile {
+            Some(af) if lt != "jar" => {
+                let miss = missing_libraries(&dir, af);
+                if !miss.is_empty() {
+                    say(s, &format!("{} library files the mod loader needs are missing (first: {}).", miss.len(), miss[0]));
+                    true
+                } else {
+                    false
+                }
+            }
+            _ => !has_jar,
+        };
+        if need_install {
+            if let Some((loader, mc, lv)) = loader_to_install(s) {
+                let what = format!("Installing {} {} {} because the files needed to start are missing.", loader, mc, lv);
+                return Err(repair_then_start(s, &what, move |s| crate::jars::do_install(s, &loader, &mc, &lv).map(|_| ())));
+            }
+            return Err("The files needed to start are missing and Server Smithy can't tell which mod loader this pack uses. Use \"Install mod loader\" on the Launch & RAM tab.".into());
+        }
+        // A runnable jar that's empty or damaged.
+        if argsfile.is_none() && !jar.is_empty() {
+            let jp = dir.join(&jar);
+            if jp.is_file() && ZipReader::open(&jp).is_err() {
+                if let Some((loader, mc, lv)) = loader_to_install(s) {
+                    let what = format!("{} is damaged - reinstalling {} {}.", jar, loader, mc);
+                    return Err(repair_then_start(s, &what, move |s| crate::jars::do_install(s, &loader, &mc, &lv).map(|_| ())));
+                }
+            }
+        }
+    }
+
+    // 2. Java.
+    let setting = p.str_or("java", "auto");
+    let mc = s.mc_version();
+    if !skip && (setting.trim().is_empty() || setting.eq_ignore_ascii_case("auto")) && !mc.is_empty() {
+        let need = crate::jars::java_needed(&mc);
+        let javas = crate::jars::find_javas();
+        let ok = javas.iter().any(|j| j.i64_or("major", 0) == need as i64) || (need != 8 && javas.iter().any(|j| j.i64_or("major", 0) >= need as i64));
+        if !ok {
+            if let Some(app) = app() {
+                let app = app.clone();
+                let what = format!("Minecraft {} needs Java {}, which isn't installed - downloading it.", mc, need);
+                return Err(repair_then_start(s, &what, move |_| {
+                    crate::appops::download_java(&app, need);
+                    wait_java(need)
+                }));
+            }
+        }
+    } else if !setting.eq_ignore_ascii_case("auto") && !setting.trim().is_empty() && !Path::new(setting.trim()).exists() && setting.trim() != "java" {
+        say(s, &format!("The Java set for this server ({}) doesn't exist anymore - switching to Auto.", setting));
+        s.profile.lock().unwrap().set("java", "auto");
+        s.save_profile();
+    }
+
+    // 3. Mods.
+    check_mods(s);
+
+    // 4. Port free?
+    let port = s.port();
+    if !crate::sys::port_free(port) {
+        return Err(format!("Port {} is already in use by another program (maybe a server that didn't close properly). Close it, or restart the PC, then try again.", port));
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------- crash repair
+fn newest_crash_text(s: &Server, since: i64) -> String {
+    let dir = s.dir();
+    let mut text = String::new();
+    if let Ok(rd) = std::fs::read_dir(dir.join("crash-reports")) {
+        let mut v: Vec<PathBuf> = rd.flatten().map(|e| e.path()).filter(|p| util::mtime_secs(p) >= since - 5).collect();
+        v.sort_by_key(|p| util::mtime_secs(p));
+        if let Some(p) = v.last() {
+            text.push_str(&util::read_string(p).unwrap_or_default());
+        }
+    }
+    let log = dir.join("logs").join("latest.log");
+    if util::mtime_secs(&log) >= since - 5 {
+        let t = util::read_string(&log).unwrap_or_default();
+        let start = t.len().saturating_sub(400_000);
+        let start = (start..t.len()).find(|i| t.is_char_boundary(*i)).unwrap_or(t.len());
+        text.push('\n');
+        text.push_str(&t[start..]);
+    }
+    text
+}
+
+const CLIENT_MARKERS: &[&str] = &[
+    "net/minecraft/client/",
+    "net.minecraft.client.",
+    "for invalid dist DEDICATED_SERVER",
+    "invalid dist dedicated_server",
+    "Environment type CLIENT",
+    "com/mojang/blaze3d",
+    "com.mojang.blaze3d",
+    "org/lwjgl/opengl",
+    "org.lwjgl.opengl",
+    "org.lwjgl.glfw",
+    "RenderSystem",
+];
+
+/// After a crash while starting: find and move the mods that caused it. True if anything was fixed.
+pub fn fix_crash(s: &Arc<Server>, started_at: i64) -> bool {
+    if !enabled(s) || util::now_secs() - started_at > 600 {
+        return false;
+    }
+    let text = newest_crash_text(s, started_at);
+    if text.is_empty() {
+        return false;
+    }
+    let lower = text.to_lowercase();
+    let mods = scan_mods(s);
+    let keep = kept_by_user(s);
+    let file_of = |p: &PathBuf| p.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
+    let mut fixed = false;
+
+    // Damaged jars named in the error.
+    if lower.contains("zipexception") || lower.contains("zip end header") || lower.contains("invalid or corrupt jarfile") || lower.contains("error in opening zip file") {
+        for (p, info) in &mods {
+            let f = file_of(p);
+            if lower.contains(&f.to_lowercase()) && (info.broken || ZipReader::open(p).is_err()) && !keep.contains(&f.to_lowercase()) {
+                fixed |= move_mod(s, p, "broken-mods", "the crash says the file is damaged");
+            }
+        }
+    }
+
+    // Client-only code on a server.
+    if CLIENT_MARKERS.iter().any(|m| text.contains(m) || lower.contains(&m.to_lowercase())) {
+        let mut suspects: Vec<PathBuf> = vec![];
+        fn add(v: &mut Vec<PathBuf>, p: &PathBuf) {
+            if !v.contains(p) {
+                v.push(p.clone());
+            }
+        }
+        // a) mods named directly: file names, mod ids in "Suspected Mods", mixin "from mod x".
+        for (p, info) in &mods {
+            let f = file_of(p).to_lowercase();
+            let named_file = lower.contains(&format!("mods/{}", f)) || lower.contains(&format!("mods\\{}", f)) || lower.contains(&format!("mod file: {}", f));
+            let named_id = info.ids.iter().any(|id| {
+                let id = id.to_lowercase();
+                lower.contains(&format!("from mod {}", id)) || lower.contains(&format!("({})", id)) && lower.contains("suspected mod") || lower.contains(&format!("mod id: '{}'", id)) || lower.contains(&format!("-- mod {} --", id))
+            });
+            if named_file || named_id {
+                add(&mut suspects, p);
+            }
+        }
+        // b) the first mod class in the stack trace near the client-code error.
+        if suspects.is_empty() {
+            let mut pkgs: Vec<String> = vec![];
+            for l in text.lines() {
+                let t = l.trim();
+                if let Some(rest) = t.strip_prefix("at ") {
+                    let cls = rest.split('(').next().unwrap_or("");
+                    let cls = cls.rsplit_once('.').map(|x| x.0).unwrap_or(cls); // drop method
+                    if cls.starts_with("net.minecraft") || cls.starts_with("java.") || cls.starts_with("jdk.") || cls.starts_with("sun.") || cls.starts_with("com.mojang")
+                        || cls.starts_with("cpw.") || cls.starts_with("net.minecraftforge") || cls.starts_with("net.neoforged") || cls.starts_with("net.fabricmc")
+                        || cls.starts_with("org.spongepowered") || cls.starts_with("MC-BOOTSTRAP") || cls.contains("TransformingClassLoader") || cls.starts_with("org.lwjgl")
+                    {
+                        continue;
+                    }
+                    let path = format!("{}.class", cls.replace('.', "/"));
+                    if !pkgs.contains(&path) {
+                        pkgs.push(path);
+                    }
+                    if pkgs.len() >= 6 {
+                        break;
+                    }
+                }
+            }
+            'outer: for cls in &pkgs {
+                for (p, _) in &mods {
+                    if let Ok(z) = ZipReader::open(p) {
+                        if z.entries.iter().any(|e| &e.name == cls) {
+                            add(&mut suspects, p);
+                            break 'outer;
+                        }
+                    }
+                }
+            }
+        }
+        for p in suspects.iter().take(3) {
+            let f = file_of(p).to_lowercase();
+            if keep.contains(&f) {
+                say(s, &format!("The crash points at {}, but you put it back by hand, so it's left alone.", f));
+                continue;
+            }
+            fixed |= move_mod(s, p, "client-only", "the crash shows it tried to load client-only game code on the server");
+        }
+        if !fixed {
+            say(s, "The crash came from client-only game code, but the mod responsible couldn't be pinned down. Check the crash report on the Diagnostics page (Ask Claude can help).");
+        }
+    }
+
+    // Problems the player has to solve, explained plainly.
+    if lower.contains("missing or unsupported mandatory dependencies") || lower.contains("requires any version of") || lower.contains("which is missing!") {
+        say(s, "The crash says a mod needs another mod that isn't installed. Look for \"Missing or unsupported mandatory dependencies\" in the log above to see which one.");
+    }
+    if lower.contains("unsupportedclassversionerror") || lower.contains("has been compiled by a more recent version of the java runtime") {
+        if s.p().str_or("java", "auto") != "auto" {
+            say(s, "Wrong Java version for this pack - switching the Java setting to Auto.");
+            s.profile.lock().unwrap().set("java", "auto");
+            fixed = true;
+        } else {
+            say(s, "This pack needs a newer Java than the one being used. Pick it on the Launch & RAM tab or download it on the Java page.");
+        }
+    }
+    if lower.contains("failed to bind to port") {
+        say(s, "Another program is already using this server's port.");
+    }
+    if fixed {
+        s.save_profile();
+    }
+    fixed
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::zip::ZipWriter;
+
+    fn jar(dir: &Path, name: &str, files: &[(&str, &str)]) -> PathBuf {
+        let p = dir.join(name);
+        let mut z = ZipWriter::create(&p).unwrap();
+        for (n, d) in files {
+            z.add_bytes(n, d.as_bytes(), 0).unwrap();
+        }
+        z.finish().unwrap();
+        p
+    }
+
+    #[test]
+    fn finds_client_and_broken_and_duplicate_mods() {
+        let root = std::env::temp_dir().join(format!("smithy-doctor-{}", util::now_ms()));
+        let mods = root.join("server").join("mods");
+        std::fs::create_dir_all(&mods).unwrap();
+        let s = Server::open("t".into(), root.clone());
+        jar(&mods, "fabricclient-1.0.jar", &[("fabric.mod.json", r#"{"id":"fc","environment":"client"}"#)]);
+        jar(&mods, "fabricboth-1.0.jar", &[("fabric.mod.json", r#"{"id":"fb","environment":"*"}"#)]);
+        jar(&mods, "forgeclient-1.0.jar", &[("META-INF/mods.toml", "[[mods]]\nmodId=\"fcl\"\nclientSideOnly=true\n")]);
+        jar(&mods, "sidedep-1.0.jar", &[("META-INF/mods.toml", "[[mods]]\nmodId=\"sd\"\n[[dependencies.sd]]\nmodId=\"minecraft\"\nmandatory=true\nside=\"CLIENT\"\n")]);
+        jar(&mods, "realmod-1.0.jar", &[("META-INF/mods.toml", "[[mods]]\nmodId=\"real\"\n[[dependencies.real]]\nmodId=\"minecraft\"\nside=\"BOTH\"\n")]);
+        jar(&mods, "oculus-mc1.20.1-1.6.9.jar", &[("META-INF/mods.toml", "[[mods]]\nmodId=\"oculus\"\n")]);
+        jar(&mods, "OldMod-1.12.2.jar", &[("mcmod.info", r#"[{"modid":"oldmod","name":"Old"}]"#)]);
+        std::fs::write(mods.join("broken.jar"), b"").unwrap();
+        let old = jar(&mods, "dup-1.0.jar", &[("META-INF/mods.toml", "modId=\"dup\"\n")]);
+        let t = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+        std::fs::File::options().write(true).open(&old).unwrap().set_modified(t).unwrap();
+        jar(&mods, "dup-2.0.jar", &[("META-INF/mods.toml", "modId=\"dup\"\n")]);
+
+        let moved = check_mods(&s);
+        let left: Vec<String> = std::fs::read_dir(&mods).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        let co: Vec<String> = std::fs::read_dir(root.join("server/client-only")).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        println!("left {:?}\nclient {:?}", left, co);
+        assert_eq!(moved, 6);
+        for f in ["fabricboth-1.0.jar", "realmod-1.0.jar", "OldMod-1.12.2.jar", "dup-2.0.jar"] {
+            assert!(left.contains(&f.to_string()), "{} should stay", f);
+        }
+        for f in ["fabricclient-1.0.jar", "forgeclient-1.0.jar", "sidedep-1.0.jar", "oculus-mc1.20.1-1.6.9.jar"] {
+            assert!(co.contains(&f.to_string()), "{} should be client-only", f);
+        }
+        assert!(root.join("server/broken-mods/broken.jar").exists());
+        assert!(root.join("server/duplicate-mods/dup-1.0.jar").exists());
+
+        // Putting one back by hand: it's left alone from then on.
+        std::fs::rename(root.join("server/client-only/oculus-mc1.20.1-1.6.9.jar"), mods.join("oculus-mc1.20.1-1.6.9.jar")).unwrap();
+        assert_eq!(check_mods(&s), 0);
+        assert!(mods.join("oculus-mc1.20.1-1.6.9.jar").exists());
+
+        // A crash that names a client-code error in a mod's class.
+        jar(&mods, "fancyhud-2.jar", &[("META-INF/mods.toml", "modId=\"fancyhud\"\n"), ("com/fancy/hud/Overlay.class", "x")]);
+        std::fs::create_dir_all(root.join("server/crash-reports")).unwrap();
+        std::fs::write(
+            root.join("server/crash-reports/crash.txt"),
+            "java.lang.RuntimeException: Attempted to load class net/minecraft/client/gui/Gui for invalid dist DEDICATED_SERVER\n\tat net.minecraftforge.fml.Foo.bar(Foo.java:1)\n\tat com.fancy.hud.Overlay.<clinit>(Overlay.java:12)\n",
+        )
+        .unwrap();
+        assert!(fix_crash(&s, util::now_secs() - 30));
+        assert!(root.join("server/client-only/fancyhud-2.jar").exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}

@@ -1,0 +1,19 @@
+# QUICK ACTIONS - buttons that appear above each server's command line (and on the web panel).
+# One per line:   Button label | step ; step ; ... | which servers (optional, * = all)
+#
+# Steps you can use:
+#   cmd: <server command>     run a console command, e.g.  cmd: time set day
+#   say: <message>            send a chat message to everyone
+#   wait: <seconds>           pause before the next step
+#   start / stop / restart / restart60 / backup
+#   open: <folder or file>    open something inside the server folder, e.g.  open: logs
+#   run: <program or .bat>    run a program on this PC (starts in the server folder)
+#
+# Edit this file in the app (Settings > Quick actions & add-ons) - changes apply when you press Save.
+
+Day | cmd: time set day | *
+Clear weather | cmd: weather clear | *
+Save world | cmd: save-all | *
+Back up now | backup | *
+Event warning | say: Event starts in 5 minutes - head to spawn! | *
+# Restart with countdown | say: Quick restart in 10 seconds ; wait: 10 ; restart | *
