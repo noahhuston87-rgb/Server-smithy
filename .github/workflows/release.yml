@@ -38,56 +38,9 @@ jobs:
         continue-on-error: true
         shell: cmd
         run: |
-          set "STAGE=%CD%\installer\stage"
-          mkdir "%STAGE%"
-          copy /y "target\release\server-smithy.exe" "%STAGE%\ServerSmithy.exe"
-          copy /y "installer\install.cmd" "%STAGE%\install.cmd"
-          copy /y "installer\uninstall.cmd" "%STAGE%\uninstall.cmd"
-          copy /y "README.txt" "%STAGE%\README.txt"
-          copy /y "assets\anvil.ico" "%STAGE%\anvil.ico"
-          set "SED=%CD%\installer\smithy.sed"
-          set "OUT=%CD%\dist\ServerSmithy-Setup.exe"
-          (
-            echo [Version]
-            echo Class=IEXPRESS
-            echo SEDVersion=3
-            echo [Options]
-            echo PackagePurpose=InstallApp
-            echo ShowInstallProgramWindow=0
-            echo HideExtractAnimation=1
-            echo UseLongFileName=1
-            echo InsideCompressed=0
-            echo CAB_FixedSize=0
-            echo CAB_ResvCodeSigning=0
-            echo RebootMode=N
-            echo InstallPrompt=Install Server Smithy?
-            echo DisplayLicense=
-            echo FinishMessage=
-            echo TargetName=%OUT%
-            echo FriendlyName=Server Smithy Setup
-            echo AppLaunched=cmd.exe /c install.cmd
-            echo PostInstallCmd=^<None^>
-            echo AdminQuietInstCmd=
-            echo UserQuietInstCmd=
-            echo SourceFiles=SourceFiles
-            echo [Strings]
-            echo FILE0="install.cmd"
-            echo FILE1="ServerSmithy.exe"
-            echo FILE2="uninstall.cmd"
-            echo FILE3="README.txt"
-            echo FILE4="anvil.ico"
-            echo [SourceFiles]
-            echo SourceFiles0=%STAGE%\
-            echo [SourceFiles0]
-            echo %%FILE0%%=
-            echo %%FILE1%%=
-            echo %%FILE2%%=
-            echo %%FILE3%%=
-            echo %%FILE4%%=
-          ) > "%SED%"
-          if not exist "%SystemRoot%\System32\iexpress.exe" (echo IExpress isn't on this runner - skipping the installer & exit /b 1)
-          start "" /wait "%SystemRoot%\System32\iexpress.exe" /N /Q "%SED%"
-          if not exist "%OUT%" (type "%SED%" & dir "%STAGE%" & exit /b 1)
+          call make-installer.bat nopause
+          if not exist ServerSmithy-Setup.exe exit /b 1
+          copy /y ServerSmithy-Setup.exe dist\ServerSmithy-Setup.exe
 
       - uses: actions/upload-artifact@v4
         with:
