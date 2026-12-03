@@ -335,12 +335,27 @@ function renderHead(){
 function moreMenu(btn){
   $$(".menu").forEach(m=>m.remove());
   const r=btn.getBoundingClientRect();const m=document.createElement("div");m.className="menu";m.style.top=(r.bottom+6)+"px";m.style.left=(r.right-200)+"px";
-  m.innerHTML=`<button data-a="folder">Open server folder</button><button data-a="mods">Open mods folder</button><button data-a="backups">Open backups folder</button><button data-a="kill" class="danger">Force close</button>`;
+  m.innerHTML=`<button data-a="folder">Open server folder</button><button data-a="mods">Open mods folder</button><button data-a="backups">Open backups folder</button><button data-a="kill" class="danger">Force close</button><button data-a="delete" class="danger">Delete server…</button>`;
   document.body.appendChild(m);
   const off=e=>{if(!m.contains(e.target)){m.remove();document.removeEventListener("mousedown",off)}};setTimeout(()=>document.addEventListener("mousedown",off));
   m.onclick=async e=>{const a=e.target.dataset.a;m.remove();if(!a)return;
     if(a==="kill"){if(await confirmBox("Force close?","The world may lose its last few minutes.","Force close"))run(()=>api(`s/${SID()}/kill`,{}));return}
+    if(a==="delete"){deleteServer();return}
     run(()=>api(`s/${SID()}/open-folder`,{which:a==="folder"?"server":a}))};
+}
+function deleteServer(){
+  const sv=(S.state.servers||[]).find(x=>x.id===S.sel);if(!sv)return;
+  const up=sv.status!=="stopped"&&sv.status!=="crashed"&&sv.status!=="sleeping";
+  modal(`<h2>Delete "${esc(sv.name)}"?</h2>
+   <div class="dim">The whole server - world, mods and settings - is moved to the <b style="color:var(--text)">Recycle Bin</b>, so you can still restore it from there.</div>
+   ${up?`<div class="warn" style="margin-top:10px">Stop the server first.</div>`:""}
+   <label class="chk" style="margin-top:14px">${sw("dkeep",true)} Keep its backups (moved to "kept backups" in the Server Smithy folder)</label>
+   <div class="dim" style="margin-top:12px">Type the server's name to confirm:</div>
+   <input id="dname" style="width:100%;margin-top:6px" placeholder="${esc(sv.name)}">
+   <div class="actions"><button data-x>Cancel</button><button class="danger" data-ok disabled>Delete server</button></div>`,(m,c)=>{
+    const ok=m.querySelector("[data-ok]");m.querySelector("[data-x]").onclick=c;
+    $("#dname").oninput=e=>{ok.disabled=up||e.target.value.trim()!==sv.name};
+    ok.onclick=()=>run(async()=>{ok.disabled=true;const r=await api(`s/${SID()}/delete-server`,{keep_backups:$("#dkeep").checked});c();S.sel=null;S.info=null;toast(r.note);await refreshState()})});
 }
 async function startServer(){
   try{await api(`s/${SID()}/start`,{});S.tab="console";renderHead();renderTab();refreshState()}
@@ -618,10 +633,11 @@ async function tabLaunch(){
    <label>Power saving:</label><div><div class="row"><label class="chk">${sw("lsl",p.sleep&&p.sleep.enabled)} Sleep when nobody's online for</label><input id="lslm" type="number" min="1" value="${(p.sleep&&p.sleep.minutes)||15}"> minutes</div>
      <div class="help" style="margin:4px 0 8px">The server stops to save power and shows as "Sleeping" in players' server lists. Joining wakes it up (takes about a minute).</div>
      <label class="chk">${sw("llp",p.low_priority)} Low priority (keeps the PC smooth while you play on it)</label></div>
-   <span></span><div class="row"><button class="silver" id="lsave">Save</button><span class="dim" id="lmsg"></span></div>
+   <span></span><div class="row"><button class="silver" id="lsave">Save</button><span class="dim" id="lmsg"></span><span class="spacer"></span><button class="danger" id="ldel">Delete server…</button></div>
   </div></div>`;
   run(async()=>{const js=await api("javas");const sel=$("#ljava");if(!sel)return;js.forEach(j=>{if(j.path===p.java)return;const o=document.createElement("option");o.value=j.path;o.textContent=`Java ${j.major} - ${j.path}`;sel.appendChild(o)})});
   $("#ofold").onclick=()=>run(()=>api(`s/${SID()}/open-folder`,{which:"server"}));
+  $("#ldel").onclick=deleteServer;
   $("#perf").onclick=()=>{$("#ljvm").value=PERF};
   $("#fjava").onclick=()=>openPage("java");
   $("#detect").onclick=()=>run(async()=>{const r=await api(`s/${SID()}/detect`,{});$("#lmc").value=r.profile.mc_version;toast(r.profile.mc_version?"Detected "+r.profile.mc_version:"Couldn't tell - type it in")});

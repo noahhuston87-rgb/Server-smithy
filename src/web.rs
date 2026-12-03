@@ -692,6 +692,12 @@ fn server_api(app: &Arc<App>, s: &Arc<Server>, rest: &[&str], post: bool, req: &
             s.save_profile();
             ok(done().with("profile", s.p()))
         }
+        (["delete-server"], true) => {
+            if remote && !app.setting("remote_admin").as_bool().unwrap_or(false) {
+                return err(400, "Deleting servers from the web needs app-level changes turned on.");
+            }
+            res(crate::appops::delete_server(app, &s.id, b.bool_or("keep_backups", true)).map(|m| done().with("note", m)))
+        }
         (["open-folder"], true) => {
             let which = b.str_or("which", "server");
             let d = match which.as_str() {

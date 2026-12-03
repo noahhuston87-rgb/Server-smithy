@@ -281,6 +281,73 @@ pub fn update_from_github(app: &Arc<App>) -> Result<String, String> {
     update_app(app, "Server-Smithy.exe", &data)
 }
 
+// ---------------------------------------------------------------- delete a server
+/// Send a whole folder to the Windows Recycle Bin (so it can be restored).
+fn recycle(path: &std::path::Path) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        let p = path.display().to_string().replace('\'', "''");
+        let script = format!(
+            "Add-Type -AssemblyName Microsoft.VisualBasic; [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory('{}','OnlyErrorDialogs','SendToRecycleBin')",
+            p
+        );
+        let mut c = std::process::Command::new("powershell");
+        c.args(["-NoProfile", "-NonInteractive", "-Command", &script]);
+        crate::server::hide_window(&mut c);
+        let out = c.output().map_err(|e| e.to_string())?;
+        if out.status.success() && !path.exists() {
+            return Ok(());
+        }
+        Err(String::from_utf8_lossy(&out.stderr).trim().to_string())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = path;
+        Err("no recycle bin".into())
+    }
+}
+
+/// Delete a server: its folder goes to the Recycle Bin (or "deleted servers" if that fails).
+/// Its backups can be kept in "kept backups".
+pub fn delete_server(app: &Arc<App>, id: &str, keep_backups: bool) -> Result<String, String> {
+    let s = app.get(id).ok_or("That server doesn't exist")?;
+    if s.is_running() || s.status() == crate::server::Status::Installing {
+        return Err("Stop the server first, then delete it.".into());
+    }
+    s.rt.lock().unwrap().sleeping = false;
+    let name = s.name();
+    let stamp = util::now_secs();
+    let safe: String = name.chars().map(|c| if r#"\/:*?"<>|"#.contains(c) { '_' } else { c }).collect();
+    let mut notes = vec![];
+    let bd = s.backups_dir();
+    if keep_backups && bd.is_dir() && std::fs::read_dir(&bd).map(|mut r| r.next().is_some()).unwrap_or(false) {
+        let dest_dir = app.home.join("kept backups");
+        let _ = std::fs::create_dir_all(&dest_dir);
+        let mut dest = dest_dir.join(&safe);
+        if dest.exists() {
+            dest = dest_dir.join(format!("{} {}", safe, stamp));
+        }
+        match std::fs::rename(&bd, &dest) {
+            Ok(()) => notes.push(format!("Its backups were kept in {}.", dest.display())),
+            Err(e) => return Err(format!("Couldn't move the backups out ({}), so nothing was deleted.", e)),
+        }
+    }
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    match recycle(&s.root) {
+        Ok(()) => notes.insert(0, format!("\"{}\" was moved to the Recycle Bin. You can restore it from there.", name)),
+        Err(_) => {
+            let dest_dir = app.home.join("deleted servers");
+            let _ = std::fs::create_dir_all(&dest_dir);
+            let dest = dest_dir.join(format!("{} {}", safe, stamp));
+            std::fs::rename(&s.root, &dest).map_err(|e| format!("Couldn't delete it: {} (is a file in it open in another program?)", e))?;
+            notes.insert(0, format!("\"{}\" was moved to {}. Delete that folder yourself when you're sure.", name, dest.display()));
+        }
+    }
+    app.servers.lock().unwrap().retain(|x| x.id != s.id);
+    app.log(&format!("Deleted server {} (kept backups: {})", name, keep_backups));
+    Ok(notes.join(" "))
+}
+
 pub fn open_app_folder() {
     if let Some(d) = std::env::current_exe().ok().and_then(|e| e.parent().map(|p| p.to_path_buf())) {
         crate::web::open_path(&d.to_string_lossy());
