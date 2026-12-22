@@ -81,6 +81,8 @@ pub struct Runtime {
     /// Remote console of a non-Minecraft game.
     rcon: Option<mpsc::Sender<String>>,
     pub rcon_up: bool,
+    /// Commands are typed into its console window, not sent down a pipe.
+    typed: bool,
 }
 
 pub struct Server {
@@ -291,6 +293,7 @@ impl Server {
                 progress: None,
                 rcon: None,
                 rcon_up: false,
+                typed: false,
             }),
             pats: Mutex::new(Default::default()),
             store: Mutex::new(store),
@@ -443,6 +446,11 @@ impl Server {
             return tx.send(cmd.to_string()).is_ok();
         }
         let cmd = if self.is_mc() { cmd.trim_start_matches('/') } else { cmd };
+        if rt.typed {
+            let pid = rt.pid;
+            drop(rt);
+            return crate::sys::type_line(pid, cmd);
+        }
         if let Some(stdin) = rt.stdin.as_mut() {
             let ok = stdin.write_all(format!("{}\n", cmd).as_bytes()).is_ok() && stdin.flush().is_ok();
             ok
@@ -617,7 +625,18 @@ impl Server {
         let stdout = child.stdout.take().unwrap();
         let stderr = child.stderr.take().unwrap();
         let stdin = child.stdin.take();
-        let pid = child.id();
+        let mut pid = child.id();
+        // Started through cmd: follow the server itself
+        let typed = cfg!(windows) && !self.is_mc() && crate::games::of(self).map(|g| g.get("con").is_some()).unwrap_or(false);
+        if typed {
+            for _ in 0..40 {
+                if let Some(p) = crate::sys::child_of(pid) {
+                    pid = p;
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        }
         let child = Arc::new(Mutex::new(child));
         {
             let mut rt = self.rt.lock().unwrap();
@@ -625,6 +644,7 @@ impl Server {
             rt.stdin = stdin;
             rt.child = Some(child.clone());
             rt.pid = pid;
+            rt.typed = typed;
             rt.mem_mb = 0;
             rt.empty_since = util::now_secs();
             rt.started_at = util::now_secs();

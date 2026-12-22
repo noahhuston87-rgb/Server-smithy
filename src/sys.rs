@@ -283,6 +283,97 @@ pub fn allow_ctrl_c() {
     }
 }
 
+/// The program that `pid` started (not counting Windows' own console host).
+#[cfg(windows)]
+pub fn child_of(pid: u32) -> Option<u32> {
+    type H = *mut core::ffi::c_void;
+    #[repr(C)]
+    struct ProcEntry { size: u32, usage: u32, pid: u32, heap: usize, module: u32, threads: u32, parent: u32, pri: i32, flags: u32, exe: [u16; 260] }
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn CreateToolhelp32Snapshot(flags: u32, pid: u32) -> H;
+        fn Process32FirstW(h: H, e: *mut ProcEntry) -> i32;
+        fn Process32NextW(h: H, e: *mut ProcEntry) -> i32;
+        fn CloseHandle(h: H) -> i32;
+    }
+    // SAFETY: plain Win32 calls with a correctly sized, zeroed structure.
+    unsafe {
+        let snap = CreateToolhelp32Snapshot(2, 0);
+        if snap as isize == -1 {
+            return None;
+        }
+        let mut e: ProcEntry = core::mem::zeroed();
+        e.size = core::mem::size_of::<ProcEntry>() as u32;
+        let mut hit = None;
+        let mut more = Process32FirstW(snap, &mut e);
+        while more != 0 && hit.is_none() {
+            let n = String::from_utf16_lossy(&e.exe).to_lowercase();
+            if e.parent == pid && !n.starts_with("conhost.exe") {
+                hit = Some(e.pid);
+            }
+            more = Process32NextW(snap, &mut e);
+        }
+        CloseHandle(snap);
+        hit
+    }
+}
+#[cfg(not(windows))]
+pub fn child_of(_pid: u32) -> Option<u32> {
+    None
+}
+
+/// Type a line into a program's own console, for servers that only read the keyboard.
+pub fn type_line(pid: u32, line: &str) -> bool {
+    let Ok(me) = std::env::current_exe() else { return false };
+    let mut c = Command::new(me);
+    c.args(["--type", &pid.to_string(), line]);
+    hide_window(&mut c);
+    c.status().map(|s| s.success()).unwrap_or(false)
+}
+
+/// The helper side of `type_line`: join the console and press the keys.
+#[cfg(windows)]
+pub fn press_keys(pid: u32, line: &str) -> i32 {
+    type H = *mut core::ffi::c_void;
+    #[repr(C)]
+    struct Key { kind: u16, pad: u16, down: i32, repeat: u16, vk: u16, scan: u16, ch: u16, ctrl: u32 }
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn FreeConsole() -> i32;
+        fn AttachConsole(pid: u32) -> i32;
+        fn CreateFileW(n: *const u16, access: u32, share: u32, sec: *const core::ffi::c_void, how: u32, flags: u32, t: H) -> H;
+        fn WriteConsoleInputW(h: H, k: *const Key, n: u32, done: *mut u32) -> i32;
+        fn CloseHandle(h: H) -> i32;
+    }
+    let mut keys = vec![];
+    for ch in line.encode_utf16().filter(|c| *c >= 32).chain([13]) {
+        for down in [1, 0] {
+            keys.push(Key { kind: 1, pad: 0, down, repeat: 1, vk: if ch == 13 { 13 } else { 0 }, scan: if ch == 13 { 28 } else { 0 }, ch, ctrl: 0 });
+        }
+    }
+    let name: Vec<u16> = "CONIN$\0".encode_utf16().collect();
+    // SAFETY: plain Win32 calls; the buffers outlive them.
+    unsafe {
+        FreeConsole();
+        if AttachConsole(pid) == 0 {
+            return 1;
+        }
+        let h = CreateFileW(name.as_ptr(), 0xC000_0000, 3, core::ptr::null(), 3, 0, core::ptr::null_mut());
+        if h as isize == -1 {
+            return 2;
+        }
+        let mut done = 0;
+        let ok = WriteConsoleInputW(h, keys.as_ptr(), keys.len() as u32, &mut done);
+        CloseHandle(h);
+        FreeConsole();
+        if ok != 0 && done as usize == keys.len() { 0 } else { 3 }
+    }
+}
+#[cfg(not(windows))]
+pub fn press_keys(_pid: u32, _line: &str) -> i32 {
+    1
+}
+
 #[cfg(windows)]
 pub fn send_ctrl_c(pid: u32) -> i32 {
     #[link(name = "kernel32")]

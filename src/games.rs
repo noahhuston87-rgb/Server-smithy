@@ -1443,6 +1443,21 @@ fn quote_paths(args: &str, dir: &str) -> String {
     out
 }
 
+/// cmd gives some characters a meaning of their own when they aren't in quotes.
+fn cmd_safe(a: &str) -> String {
+    let (mut out, mut q) = (String::new(), false);
+    for c in a.chars() {
+        match c {
+            '"' => q = !q,
+            '\r' | '\n' => continue,
+            '&' | '|' | '<' | '>' | '^' | '(' | ')' if !q => out.push('^'),
+            _ => {}
+        }
+        out.push(c);
+    }
+    out
+}
+
 /// The start command and how to show it (passwords hidden).
 pub fn command(s: &Server, g: &Json) -> Result<(Command, String), String> {
     let mut exe = exe_path(s, g).ok_or("This game has no server program set. Choose it on the Ports & Launch tab.")?;
@@ -1465,8 +1480,16 @@ pub fn command(s: &Server, g: &Json) -> Result<(Command, String), String> {
         quote_paths(format!("{} {}", t.trim(), extra.trim()).trim(), &s.dir().to_string_lossy())
     };
     let wd = join(&root_dir(s, g), &expand(s, g, &g.str_or("wd", "")));
-    let mut c = Command::new(&exe);
-    set_raw_args(&mut c, &args);
+    // A few servers only read a real console, not a pipe. Windows' own cmd can hand them one.
+    let mut c = if cfg!(windows) && has(g, "con") {
+        let mut c = Command::new("cmd.exe");
+        set_raw_args(&mut c, &format!("/d /s /c \"\"{}\" {} <CON\"", exe.display(), cmd_safe(&args)));
+        c
+    } else {
+        let mut c = Command::new(&exe);
+        set_raw_args(&mut c, &args);
+        c
+    };
     c.current_dir(if wd.is_dir() { wd } else { exe.parent().map(|p| p.to_path_buf()).unwrap_or_default() });
     if let Some(Json::Obj(v)) = g.get("env") {
         for (k, x) in v {
@@ -1658,6 +1681,10 @@ mod tests {
         assert_eq!(quote_paths("D:\\my servers\\a b\\x.dll -server", d), "\"D:\\my servers\\a b\\x.dll\" -server");
         assert_eq!(quote_paths("-p \"D:\\my servers\\a b\\\" -q", d), "-p \"D:\\my servers\\a b\" -q");
         assert_eq!(quote_paths("-n \"say \\\"hi\" x", d), "-n \"say \\\"hi\" x");
+    }
+    #[test]
+    fn cmd_characters() {
+        assert_eq!(cmd_safe("-n \"a & b\" x&y"), "-n \"a & b\" x^&y");
     }
     #[test]
     fn valheim_command() {

@@ -114,6 +114,10 @@ fn main() {
     if let Some(pid) = args.iter().position(|a| a == "--ctrl-c").and_then(|i| args.get(i + 1)).and_then(|p| p.parse().ok()) {
         std::process::exit(sys::send_ctrl_c(pid));
     }
+    if let Some(i) = args.iter().position(|a| a == "--type") {
+        let pid = args.get(i + 1).and_then(|p| p.parse().ok()).unwrap_or(0);
+        std::process::exit(sys::press_keys(pid, args.get(i + 2).map(|x| x.as_str()).unwrap_or("")));
+    }
     sys::allow_ctrl_c();
     let hidden = args.iter().any(|a| a == "--no-window");
     let headless = args.iter().any(|a| a == "--headless");
