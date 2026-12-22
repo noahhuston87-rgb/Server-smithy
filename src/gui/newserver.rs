@@ -204,7 +204,7 @@ impl Gui {
                     ui.label(dim("Creating the server…"));
                 } else {
                     let own = info.i64_or("own", 0) != 0;
-                    ui.label(small(if mc { "Everything downloads from the official sites into the folder above." } else if own { "Server Smithy tries without a Steam account first and asks only if Steam needs one." } else { "Server Smithy downloads the server and sets it up. Watch it in the Console." }));
+                    ui.label(small(if mc { "Everything downloads from the official sites into the folder above." } else if info.i64_or("ok", 0) == 0 && !own { "We haven't been able to test this game's server ourselves yet. If it doesn't start, the Console says why." } else if own { "Server Smithy tries without a Steam account first and asks only if Steam needs one." } else { "Server Smithy downloads the server and sets it up. Watch it in the Console." }));
                 }
                 right(ui, |ui| {
                     if silver_if(ui, !self.new.busy, if mc { "Create server".into() } else { format!("{}  Create and install", ic::DOWNLOAD_SIMPLE) }).clicked() {

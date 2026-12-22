@@ -12,11 +12,13 @@ motortown
 openrct2
 openttd
 over-the-top-wwi
+portal-knights
 quake3-arena
 red-orchestra2
 starbound
 stardew-valley
 stormworks
 subnautica2
+synergy
 titanfall2
 wolfenstein-et

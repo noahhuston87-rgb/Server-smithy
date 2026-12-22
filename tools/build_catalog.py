@@ -45,6 +45,9 @@ def default(c):
 # Asked Steam itself (tools/ci/steam_access.py): these only go to accounts that own the game.
 NEEDS_ACCOUNT = set(open(os.path.join(HERE, 'ci', 'needs_account.txt')).read().split())
 
+# Installed and started on a clean Windows PC by check-games.yml.
+SEEN = set(open(os.path.join(HERE, 'ci', 'seen_running.txt')).read().split())
+
 _trucks = lambda n: [{'file': '%s/%s' % (n, f), 'from': '%s/%s' % (n, f), 'msg': 'This server needs two files from your own game. In %s, open the console (~), type "export_server_packages" and press Enter. Then start the server again: Server Smithy finds server_packages.sii and server_packages.dat in Documents\\%s and copies them. (The console is switched on with g_console "1" in that folder\'s config.cfg.)' % (n, n)} for f in ('server_packages.sii', 'server_packages.dat')]
 NEED = {'euro-truck-simulator-2': _trucks('Euro Truck Simulator 2'), 'american-truck-simulator': _trucks('American Truck Simulator')}
 
@@ -146,7 +149,7 @@ def main():
         if not l or l.startswith('#'): continue
         gid, cat = [x.strip() for x in l.split('|')]; rank += 1
         if gid == 'minecraft':
-            idx.append({'id': gid, 'name': 'Minecraft: Java Edition', 'cat': cat, 'rank': rank, 'img': 0, 'mods': 1, 'port': 25565, 'src': 'official'}); continue
+            idx.append({'id': gid, 'name': 'Minecraft: Java Edition', 'cat': cat, 'rank': rank, 'img': 0, 'mods': 1, 'port': 25565, 'src': 'official', 'ok': 1}); continue
         g, img, anon = OWN[gid]() if gid in OWN else build(gid)
         g.update(OVERRIDE.get(gid, {}))
         g['stages'] = [x for x in g['stages'] if x['n'] != 'Create Readme File']
@@ -167,7 +170,7 @@ def main():
             for f in g['set']:
                 if f['k'] == 'ReleaseVersion': f['h'] = 'Empty = the newest, which only works with RimWorld 1.7. If your players are on RimWorld 1.6, use 26.10.15.1. Everyone needs the matching mod version. Update the server after changing this.'; f['ph'] = '26.10.15.1'
         if gid in ('luanti', 'xonotic'): g['twin'] = 1   # only listen to Ctrl+C as console programs
-        if gid in ('insurgency', 'no-more-room-in-hell', 'terraria'): g['con'] = 1   # read the console itself
+        if gid in ('insurgency', 'terraria'): g['con'] = 1   # read the console itself
         if gid == 'insurgency': g['exe'] = g['exe'].replace('srcds.exe', 'srcds_x64.exe'); g['exe2'] = ['237410/srcds.exe']
         if gid == 'insurgency':
             g['args'] = g['args'].replace('+map {{map}}', '+map {{map}} {{MapMode}}')
@@ -192,6 +195,7 @@ def main():
         e = {'id': gid, 'name': g['name'], 'cat': cat, 'rank': rank, 'img': img, 'port': main_port, 'src': 'steam' if steam else 'web', 'mods': 1 if (m or g['modopts']) else 0, 'set': sum(1 for f in g['set'] if not f.get('hid'))}
         if steam: e['app'] = int(re.sub(r'\D', '', steam[0]['d']) or 0)
         if gid in NEEDS_ACCOUNT: e['own'] = 1
+        if gid in SEEN: e['ok'] = 1
         idx.append(e); 
         body = json.dumps(g, ensure_ascii=False, separators=(',', ':')).replace('AMPServer', 'SmithyServer').replace('AMPStaxelServer', 'SmithyServer').replace(' the API, not AMP.', ' the API.').replace(', not AMP', '')
         body = re.sub(r'\ban AMP\b', 'a Smithy', body); body = re.sub(r'\bAMP\b', 'Server Smithy', body).replace('ConfigServerName=\\"AMP\\"', 'ConfigServerName=\\"{{$ServerName}}\\"')
