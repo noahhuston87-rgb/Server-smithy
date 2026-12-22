@@ -94,13 +94,72 @@ pub fn preflight_game(s: &Arc<Server>) -> Result<(), String> {
 /// What a Windows exit code means, in plain words.
 pub fn exit_meaning(c: i32) -> Option<&'static str> {
     Some(match c as u32 {
-        0xC000_0135 => "Windows says a system file is missing. Most games need the \"Microsoft Visual C++ Redistributable\" (x64), some also DirectX: get them from aka.ms/vs/17/release/vc_redist.x64.exe and microsoft.com, then start again.",
+        0xC000_0135 => "Windows says a system file is missing. This usually means the Microsoft Visual C++ or DirectX runtime isn't installed on this PC.",
         0xC000_007B => "The server program and a system file don't match (32/64-bit). Installing the Microsoft Visual C++ Redistributable (x64 and x86) usually fixes this.",
-        0xC000_0005 => "The server crashed (access violation). If you added mods, turn them off and try again; otherwise press Repair on the Launch tab.",
-        0xC000_0409 => "The server stopped itself after an internal error. Turn off mods and check the settings, or press Repair on the Launch tab.",
+        0xC000_0005 => "The server crashed (access violation). If you added mods, turn them off and try again; otherwise press Update / repair on the Ports & Launch tab.",
+        0xC000_0409 => "The server stopped itself after an internal error. Turn off mods and check the settings, or press Update / repair on the Ports & Launch tab.",
         0xC000_013A => "The server was closed (Ctrl+C or its window was closed).",
         _ => return None,
     })
+}
+
+/// A game server couldn't start because Windows parts are missing: get Microsoft's own installers,
+/// check they're really Microsoft's, run them (Windows asks for permission), and start again.
+/// Tried once per server. True when it took over.
+pub fn install_parts(s: &Arc<Server>) -> bool {
+    if !cfg!(windows) || !enabled(s) || s.p().bool_or("parts_tried", false) {
+        return false;
+    }
+    s.profile.lock().unwrap().set("parts_tried", true);
+    s.save_profile();
+    let s = s.clone();
+    s.rt.lock().unwrap().status = crate::server::Status::Installing;
+    std::thread::spawn(move || {
+        let r = parts(&s);
+        s.clear_progress();
+        s.rt.lock().unwrap().status = crate::server::Status::Stopped;
+        match r {
+            Ok(()) => {
+                say(&s, "Installed the missing Windows parts. Starting the server again.");
+                if let Err(e) = s.start() {
+                    s.note(&format!("Couldn't start: {}", e));
+                }
+            }
+            Err(e) => say(&s, &format!("{} You can install them yourself: the Visual C++ runtime is at https://aka.ms/vs/17/release/vc_redist.x64.exe, and the DirectX one is \"DirectX End-User Runtimes (June 2010)\" on microsoft.com.", e)),
+        }
+    });
+    true
+}
+
+fn parts(s: &Arc<Server>) -> Result<(), String> {
+    const VC: &str = "https://aka.ms/vs/17/release/vc_redist.x64.exe";
+    const DX: &str = "https://download.microsoft.com/download/8/4/A/84A35BF1-DAFE-4AE8-82AF-AD2AE20B6B14/directx_Jun2010_redist.exe";
+    say(s, "Getting the Visual C++ and DirectX runtimes from Microsoft. Windows will ask for permission to install them.");
+    let dir = std::env::temp_dir().join(format!("smithy-parts-{}", util::now_ms()));
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    s.set_progress("Getting the missing Windows parts from Microsoft", -1.0);
+    let (vc, dx) = (dir.join("vc_redist.x64.exe"), dir.join("directx.exe"));
+    crate::jars::http_get(VC, &vc)?;
+    crate::jars::http_get(DX, &dx)?;
+    let ps = |t: String| {
+        let mut c = std::process::Command::new("powershell");
+        c.args(["-NoProfile", "-NonInteractive", "-Command", &t]);
+        crate::server::hide_window(&mut c);
+        c.output()
+    };
+    for f in [&vc, &dx] {
+        let o = ps(format!("$s = Get-AuthenticodeSignature -LiteralPath '{}'; if ($s.Status -eq 'Valid' -and $s.SignerCertificate.Subject -match 'O=Microsoft Corporation') {{ exit 0 }} else {{ exit 5 }}", f.display())).map_err(|e| e.to_string())?;
+        if !o.status.success() {
+            return Err("A download wasn't signed by Microsoft, so nothing was installed.".into());
+        }
+    }
+    let bat = dir.join("install.cmd");
+    let d = dir.display();
+    std::fs::write(&bat, format!("@echo off\r\n\"{d}\\vc_redist.x64.exe\" /install /quiet /norestart\r\n\"{d}\\directx.exe\" /Q /T:\"{d}\\dx\"\r\n\"{d}\\dx\\DXSETUP.exe\" /silent\r\nexit /b 0\r\n")).map_err(|e| e.to_string())?;
+    s.set_progress("Installing the missing Windows parts", -1.0);
+    let o = ps(format!("$p = Start-Process -FilePath '{}' -Verb RunAs -WindowStyle Hidden -Wait -PassThru; exit $p.ExitCode", bat.display().to_string().replace('\'', "''"))).map_err(|e| e.to_string())?;
+    let _ = std::fs::remove_dir_all(&dir);
+    if o.status.success() { Ok(()) } else { Err("The missing Windows parts weren't installed (Windows needs your permission for that).".into()) }
 }
 
 // ---------------------------------------------------------------- mod info

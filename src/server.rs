@@ -725,6 +725,9 @@ impl Server {
         if let (true, Some(m)) = (crashed && !self.is_mc(), code.and_then(crate::doctor::exit_meaning)) {
             self.note(m);
         }
+        if crashed && !self.is_mc() && code == Some(0xC000_0135u32 as i32) && crate::doctor::install_parts(self) {
+            return;
+        }
         let sleep_now = {
             let mut rt = self.rt.lock().unwrap();
             let s = rt.sleep_requested;
@@ -952,6 +955,8 @@ impl Server {
                     }
                 }
             }
+            // Without a console a server either reacts to the request soon or never does.
+            let secs = if windows_at == 0 { secs.min(45) } else { secs };
             for i in 0..secs * 4 {
                 if !me.is_mc() && i == 60 && !polite {
                     crate::sys::ask_to_close(pid);

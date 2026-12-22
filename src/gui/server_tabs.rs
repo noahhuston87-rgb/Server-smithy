@@ -1090,7 +1090,9 @@ fn gfield(ui: &mut Ui, d: &mut Draft, f: &Json) {
         ui.add_space(6.0);
         return;
     }
-    setting(ui, &l, &h, "", |ui| match t.as_str() {
+    let l2 = links(&f.str_or("h", ""));
+    let need = f.i64_or("req", 0) != 0 && d.get(&k, &cur).trim().is_empty();
+    setting(ui, &if need { format!("{} (needed)", l) } else { l.clone() }, &h, "", |ui| match t.as_str() {
         "bool" => {
             // "False"/"True" choices store whatever words the game wants
             let yes = e.iter().find(|x| x.0.eq_ignore_ascii_case("true")).map(|x| x.1.clone()).unwrap_or_else(|| "true".into());
@@ -1130,7 +1132,43 @@ fn gfield(ui: &mut Ui, d: &mut Draft, f: &Json) {
             d.edit(ui, &k, &cur, |x| input(x, 270.0).hint_text(ph));
         }
     });
+    if !l2.is_empty() {
+        ui.horizontal_wrapped(|ui| {
+            for (u, n) in l2 {
+                link(ui, &n, &u);
+            }
+        });
+    }
 }
+/// The web addresses in a help text, with what to call them.
+fn links(t: &str) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = vec![];
+    let mut at = 0;
+    while let Some(i) = t[at..].find("http") {
+        let i = at + i;
+        let u: String = t[i..].chars().take_while(|c| !c.is_whitespace() && !"()<>\"'[]".contains(*c)).collect();
+        at = i + u.len().max(4);
+        let u = u.trim_end_matches(['.', ',', ';']).to_string();
+        if (u.starts_with("https://") || u.starts_with("http://")) && !out.iter().any(|x| x.0 == u) {
+            let name = u.split("//").nth(1).unwrap_or("").split('/').next().unwrap_or("").trim_start_matches("www.").to_string();
+            out.push((u, name));
+        }
+    }
+    out
+}
+/// Help text with its links under it.
+pub fn help_links(ui: &mut Ui, t: &str) {
+    help(ui, plain(t));
+    let l = links(t);
+    if !l.is_empty() {
+        ui.horizontal_wrapped(|ui| {
+            for (u, n) in l {
+                link(ui, &n, &u);
+            }
+        });
+    }
+}
+
 /// Help texts carry a little Markdown and HTML; show plain words.
 fn plain(t: &str) -> String {
     let mut o = String::new();

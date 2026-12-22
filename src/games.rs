@@ -661,6 +661,12 @@ pub fn create(app: &Arc<App>, b: &Json) -> Result<Arc<Server>, String> {
             gs.set(k, x.clone());
         }
     }
+    // A required admin password gets a random one, shown on the Game Settings tab
+    for f in arr(&g, "set").iter().filter(|f| has(f, "req") && f.str_or("t", "") == "pass" && f.str_or("l", "").to_lowercase().contains("admin password")) {
+        if gs.str_or(&f.str_or("k", ""), "").is_empty() {
+            gs.set(&f.str_or("k", ""), util::token().chars().take(12).collect::<String>());
+        }
+    }
     prof.set("gs", gs);
     util::write_atomic(&root.join("smithy-rs.json"), prof.pretty().as_bytes())?;
     let s = Server::open(folder, root);
@@ -1269,6 +1275,10 @@ pub fn install_now(app: &Arc<App>, s: &Arc<Server>) -> Result<(), String> {
     }
     crate::gamemods::sync_workshop(app, s)?;
     if exe_path(s, &g).map(|p| !p.is_file()).unwrap_or(true) {
+        // Steam says "done" to strangers but leaves out what only owners get
+        if byo_note(&g).is_none() && steam_user(app).is_empty() && stages.iter().any(|st| st.str_or("k", "") == "steamcmd") {
+            return Err(NEED_LOGIN.into());
+        }
         return Err(byo_note(&g).unwrap_or_else(|| "The download finished but the server program isn't there. The game may have changed how its server is shipped.".into()));
     }
     snapshot(s, &g);
@@ -1289,6 +1299,12 @@ pub fn walk(base: &Path, dir: &Path, out: &mut Vec<(String, u64, i64)>) {
         let p = e.path();
         if ft.is_dir() {
             if !SKIP.contains(&n.as_str()) {
+                walk(base, &p, out);
+            }
+        } else if ft.is_symlink() && p.is_dir() {
+            // Some games keep saves in AppData behind a folder link. Follow it, but not in circles.
+            let real = p.canonicalize().unwrap_or_default();
+            if !SKIP.contains(&n.as_str()) && !real.starts_with(base.canonicalize().unwrap_or_default()) {
                 walk(base, &p, out);
             }
         } else if ft.is_file() && !n.ends_with(".log") && !n.ends_with(".dmp") && !n.ends_with(".pdb") {
@@ -1324,9 +1340,46 @@ pub fn changed_files(s: &Server) -> Vec<String> {
 }
 
 // ---------------------------------------------------------------- start
+/// Folder names can have spaces: put quotes around our own folder where a recipe left them out,
+/// and drop a closing backslash that would swallow the quote after it.
+fn quote_paths(args: &str, dir: &str) -> String {
+    let mut out = String::new();
+    let mut quoted = false;
+    let mut i = 0;
+    while i < args.len() {
+        let rest = &args[i..];
+        if !dir.is_empty() && rest.starts_with(dir) && dir.contains(' ') && !quoted {
+            let end = rest[dir.len()..].find(char::is_whitespace).map(|e| dir.len() + e).unwrap_or(rest.len());
+            out.push('"');
+            out.push_str(rest[..end].trim_end_matches('\\'));
+            out.push('"');
+            i += end;
+            continue;
+        }
+        if quoted && rest.starts_with("\\\"") && out.contains(dir) {
+            i += 1; // D:\\x\\" -> D:\\x"
+            continue;
+        }
+        let c = rest.chars().next().unwrap();
+        if c == '"' {
+            quoted = !quoted;
+        }
+        out.push(c);
+        i += c.len_utf8();
+    }
+    out
+}
+
 /// The start command and how to show it (passwords hidden).
 pub fn command(s: &Server, g: &Json) -> Result<(Command, String), String> {
-    let exe = exe_path(s, g).ok_or("This game has no server program set. Choose it on the Launch tab.")?;
+    let mut exe = exe_path(s, g).ok_or("This game has no server program set. Choose it on the Ports & Launch tab.")?;
+    // Unreal servers that ship a console version can be closed properly; the other kind can't.
+    if let Some(n) = exe.file_name().and_then(|n| n.to_str()).and_then(|n| n.strip_suffix("-Win64-Shipping.exe")) {
+        let c = exe.with_file_name(format!("{}-Win64-Shipping-Cmd.exe", n));
+        if c.is_file() {
+            exe = c;
+        }
+    }
     if !exe.is_file() {
         return Err(byo_note(g).unwrap_or_else(|| "The server isn't installed yet. Press Install.".into()));
     }
@@ -1334,7 +1387,7 @@ pub fn command(s: &Server, g: &Json) -> Result<(Command, String), String> {
         let t = expand(s, g, &g.str_or("args", ""));
         let extra = s.p().str_or("server_args", "");
         let t = if g.str_or("args", "").contains("PlatformArgs") || g.str_or("win", "").is_empty() { t } else { format!("{} {}", expand(s, g, &g.str_or("win", "")), t) };
-        format!("{} {}", t.trim(), extra.trim()).trim().to_string()
+        quote_paths(format!("{} {}", t.trim(), extra.trim()).trim(), &s.dir().to_string_lossy())
     };
     let wd = join(&root_dir(s, g), &expand(s, g, &g.str_or("wd", "")));
     let mut c = Command::new(&exe);
@@ -1356,9 +1409,21 @@ pub fn command(s: &Server, g: &Json) -> Result<(Command, String), String> {
     Ok((c, shown))
 }
 
+/// Keys, tokens and names this game can't run without and that nobody has filled in yet.
+pub fn missing(s: &Server) -> Vec<String> {
+    settings_json(s)
+        .as_arr()
+        .map(|a| a.iter().filter(|f| has(f, "req") && (f.str_or("v", "").trim().is_empty() || f.str_or("t", "") == "bool" && f.str_or("v", "").eq_ignore_ascii_case("false"))).map(|f| f.str_or("l", "")).collect())
+        .unwrap_or_default()
+}
+
 /// Steps before each start: small per-start jobs from the recipe, config files, mods.
 pub fn before_start(app: &Arc<App>, s: &Arc<Server>) -> Result<(), String> {
     let g = of(s).ok_or("unknown game")?;
+    let m = missing(s);
+    if !m.is_empty() {
+        return Err(format!("This server needs {} first. Fill it in on the Game Settings tab; the text beside it says where to get it.", m.join(" and ")));
+    }
     for st in arr(&g, "pre").iter().filter(|st| wanted(s, &g, st)) {
         if let Err(e) = stage(app, s, &g, st) {
             if !has(st, "opt") {
@@ -1490,6 +1555,13 @@ mod tests {
             let _ = std::fs::remove_dir_all(s.root.parent().unwrap().parent().unwrap());
         }
         assert!(bad.is_empty(), "{} problems\n{}", bad.len(), bad.join("\n"));
+    }
+    #[test]
+    fn spaces_in_paths() {
+        let d = "D:\\my servers\\a b";
+        assert_eq!(quote_paths("D:\\my servers\\a b\\x.dll -server", d), "\"D:\\my servers\\a b\\x.dll\" -server");
+        assert_eq!(quote_paths("-p \"D:\\my servers\\a b\\\" -q", d), "-p \"D:\\my servers\\a b\" -q");
+        assert_eq!(quote_paths("-n \"say \\\"hi\" x", d), "-n \"say \\\"hi\" x");
     }
     #[test]
     fn valheim_command() {

@@ -85,7 +85,7 @@ impl Gui {
             ui.horizontal(|ui| {
                 ui.vertical(|ui| {
                     ui.label(b("New server").size(22.0));
-                    ui.label(small(format!("Pick a game. {} are ready to run, most hosted first.", all.len())));
+                    ui.label(small(format!("Pick one of {} games, most hosted first.", all.len())));
                 });
                 right(ui, |ui| {
                     if btn(ui, format!("{}  Add a server you already have", ic::FOLDER_PLUS)).clicked() {
@@ -283,7 +283,7 @@ impl Gui {
             }
         }
         // The handful of choices people want before the first start
-        let want = ["password", "max player", "player limit", "maxplayers", "slots", "map", "world name", "gamemode", "game mode", "branch"];
+        let want = ["password", "max player", "player limit", "maxplayers", "slots", "map", "world name", "gamemode", "game mode", "branch", "login token", "cluster token"];
         let mut shown = 0;
         for f in games::arr(&g, "set") {
             let l = f.str_or("l", "");
@@ -291,7 +291,7 @@ impl Gui {
             let t = f.str_or("t", "");
             let k = f.str_or("k", "");
             let must = f.i64_or("req", 0) != 0;
-            if f.i64_or("hid", 0) != 0 || t == "hidden" || t == "area" || t == "list" || t == "bool" || !(must || want.iter().any(|w| low.contains(w)) && low.len() < 34 && !low.contains("rcon")) || low == "server name" || shown >= 8 {
+            if f.i64_or("hid", 0) != 0 || t == "hidden" || t == "area" || t == "list" || t == "bool" && !must || !(must || want.iter().any(|w| low.contains(w)) && low.len() < 34 && !low.contains("rcon")) || low == "server name" || shown >= 8 && !must {
                 continue;
             }
             shown += 1;
@@ -302,11 +302,20 @@ impl Gui {
             }
             let mut v = self.new.set.get(&k).cloned().unwrap_or_else(|| def.clone());
             let e: Vec<(String, String)> = games::arr(f, "e").iter().filter_map(|x| Some((x.as_arr()?.first()?.as_str()?.to_string(), x.as_arr()?.get(1)?.as_str()?.to_string()))).collect();
+            let h = f.str_or("h", "");
             row(ui, &l, |ui| {
-                if t == "enum" && !e.is_empty() {
+                if t == "bool" {
+                    let mut on = v.eq_ignore_ascii_case("true");
+                    if switch(ui, &mut on, &l).changed() {
+                        v = on.to_string();
+                    }
+                } else if t == "enum" && !e.is_empty() {
                     combo(ui, ("new", &k), 260.0, &mut v, &e);
                 } else {
-                    ui.add(input(&mut v, 240.0).id_salt(("new", &k)).hint_text(f.str_or("ph", if must { "needed" } else { "" })));
+                    ui.add(input(&mut v, 240.0).id_salt(("new", &k)).hint_text(if must { "needed".to_string() } else { f.str_or("ph", "") }));
+                }
+                if must && def.is_empty() && !h.is_empty() {
+                    super::server_tabs::help_links(ui, &h);
                 }
             });
             if v != def { self.new.set.insert(k, v); } else { self.new.set.remove(&k); }
@@ -544,6 +553,16 @@ impl Gui {
                     Ok(p) if (1..=65535).contains(&p) => ports.set(k, p),
                     _ => {
                         self.oops("Ports must be numbers between 1 and 65535");
+                        return;
+                    }
+                }
+            }
+            if let Some(g) = games::recipe(&n.game) {
+                for f in games::arr(&g, "set").iter().filter(|f| f.i64_or("req", 0) != 0 && f.i64_or("hid", 0) == 0) {
+                    let (k, l) = (f.str_or("k", ""), f.str_or("l", ""));
+                    let v = n.set.get(&k).cloned().unwrap_or_else(|| f.str_or("d", ""));
+                    if v.trim().is_empty() && !l.to_lowercase().contains("admin password") {
+                        self.oops(&format!("{} is needed for this game", l));
                         return;
                     }
                 }

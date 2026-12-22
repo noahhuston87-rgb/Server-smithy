@@ -39,6 +39,10 @@ fn one(app: &Arc<App>, id: &str) -> Result<String, String> {
     let r = (|| {
         crate::games::install_now(app, &s).map_err(|e| format!("install: {e}"))?;
         show();
+        let need = crate::games::missing(&s);
+        if !need.is_empty() {
+            return Ok(format!("installed; needs {} from you to start", need.join(", ")));
+        }
         s.start().map_err(|e| format!("start: {e}"))?;
         let t = Instant::now();
         let mut up = None;
@@ -50,7 +54,7 @@ fn one(app: &Arc<App>, id: &str) -> Result<String, String> {
                     up = Some(t.elapsed().as_secs());
                     break;
                 }
-                Status::Starting => {}
+                Status::Starting | Status::Installing => {}
                 st => return Err(format!("start: ended as {} (exit {:?})", st.as_str(), s.rt.lock().unwrap().last_exit)),
             }
         }

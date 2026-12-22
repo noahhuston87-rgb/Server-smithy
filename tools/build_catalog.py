@@ -42,6 +42,9 @@ def default(c):
     d = re.sub(r'(Powered[-_ ]?By[-_ ]?AMP|AMP(?=[a-z_]*(?:Server|World|Game|Save|Host)))', 'Smithy', d)
     return re.sub(r'\bAMP\b', 'Smithy', d)
 
+# Asked Steam itself (tools/ci/steam_access.py): these only go to accounts that own the game.
+NEEDS_ACCOUNT = set(open(os.path.join(HERE, 'ci', 'needs_account.txt')).read().split())
+
 def field(c, name):
     o = {'k': c['FieldName'], 'l': unbrand(c['DisplayName'], name).strip()}
     cat = (c.get('Subcategory') or c.get('Category') or 'Server').split(':')[0].strip()
@@ -143,7 +146,12 @@ def main():
             idx.append({'id': gid, 'name': 'Minecraft: Java Edition', 'cat': cat, 'rank': rank, 'img': 0, 'mods': 1, 'port': 25565, 'src': 'official'}); continue
         g, img, anon = OWN[gid]() if gid in OWN else build(gid)
         g.update(OVERRIDE.get(gid, {}))
+        g['stages'] = [x for x in g['stages'] if x['n'] != 'Create Readme File']
+        if gid == 'luanti':
+            g['stages'].append({'n': 'Minetest Game', 'k': 'gitrepo', 'd': 'https://github.com/luanti-org/minetest_game', 't': '{{$FullBaseDir}}games/minetest_game'})
         for f in g['set']:
+            if gid == 'luanti' and f['l'] == 'Game ID':
+                f['d'] = 'minetest_game'; f['h'] = 'The game to run: the folder name in "games". Minetest Game comes with the server; more are on https://content.luanti.org.'
             # The official site gives the server to everyone; Steam only to owners.
             if gid == 'terraria' and f['k'] == 'DownloadSource': f['d'] = next(v for v, _ in f['e'] if v != 'steam')
         img = {'palworld': 1623730, 'enshrouded': 1203620, 'unturned': 304930, 'runescape-dragonwilds': 1374490, 'dragonwilds': 1374490}.get(gid, img)
@@ -156,9 +164,10 @@ def main():
         main_port = next((p['p'] for p in g['ports'] if p['r'] == g.get('pref')), g['ports'][0]['p'] if g['ports'] else 0)
         e = {'id': gid, 'name': g['name'], 'cat': cat, 'rank': rank, 'img': img, 'port': main_port, 'src': 'steam' if steam else 'web', 'mods': 1 if (m or g['modopts']) else 0, 'set': sum(1 for f in g['set'] if not f.get('hid'))}
         if steam: e['app'] = int(re.sub(r'\D', '', steam[0]['d']) or 0)
-        if steam and anon != 'True': e['own'] = 1
+        if gid in NEEDS_ACCOUNT: e['own'] = 1
         idx.append(e); 
-        body = json.dumps(g, ensure_ascii=False, separators=(',', ':')).replace('AMPServer', 'SmithyServer').replace('AMPStaxelServer', 'SmithyServer').replace(' the API, not AMP.', ' the API.').replace(', not AMP', '').replace('ConfigServerName=\\"AMP\\"', 'ConfigServerName=\\"{{$ServerName}}\\"')
+        body = json.dumps(g, ensure_ascii=False, separators=(',', ':')).replace('AMPServer', 'SmithyServer').replace('AMPStaxelServer', 'SmithyServer').replace(' the API, not AMP.', ' the API.').replace(', not AMP', '')
+        body = re.sub(r'\ban AMP\b', 'a Smithy', body); body = re.sub(r'\bAMP\b', 'Server Smithy', body).replace('ConfigServerName=\\"AMP\\"', 'ConfigServerName=\\"{{$ServerName}}\\"')
         lines.append(gid + '\t' + body)
     os.makedirs(OUT, exist_ok=True)
     json.dump(idx, open(os.path.join(OUT, 'games.idx.json'), 'w', encoding='utf-8'), ensure_ascii=False, separators=(',', ':'))
