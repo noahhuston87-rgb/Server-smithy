@@ -231,6 +231,10 @@ fn formatted_args(s: &Server, g: &Json, depth: u8) -> String {
                 out.push(v);
             }
         } else {
+            // An option with nothing after it would swallow the next one or be refused
+            if v.trim().is_empty() && f0.trim_end().ends_with(" {1}") {
+                continue;
+            }
             out.push(f0.replace("{0}", &p).replace("{1}", &v));
         }
     }
@@ -366,6 +370,12 @@ pub fn apply_configs(s: &Server) -> Vec<String> {
         let val = if managed { var(s, &g, &k, 0) } else { expand(s, &g, &raw_value(s, &g, &k)) };
         let cur = get_in(&ent.1, c, &p);
         let changed = chosen.is_some() && applied.get(&k).and_then(|x| x.as_str()) != chosen.as_deref();
+        // XML configs list every option the game knows; games like 7 Days to Die refuse to start
+        // when they find one that isn't theirs (any more).
+        let strict = c.str_or("type", "") == "xml" && !ent.0.trim().is_empty();
+        if strict && cur.is_none() {
+            continue;
+        }
         let missing = cur.is_none() && f.get("d").is_some();
         if !(managed || changed || missing) {
             continue;

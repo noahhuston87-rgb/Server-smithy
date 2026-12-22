@@ -143,6 +143,9 @@ def main():
             idx.append({'id': gid, 'name': 'Minecraft: Java Edition', 'cat': cat, 'rank': rank, 'img': 0, 'mods': 1, 'port': 25565, 'src': 'official'}); continue
         g, img, anon = OWN[gid]() if gid in OWN else build(gid)
         g.update(OVERRIDE.get(gid, {}))
+        for f in g['set']:
+            # The official site gives the server to everyone; Steam only to owners.
+            if gid == 'terraria' and f['k'] == 'DownloadSource': f['d'] = next(v for v, _ in f['e'] if v != 'steam')
         img = {'palworld': 1623730, 'enshrouded': 1203620, 'unturned': 304930, 'runescape-dragonwilds': 1374490, 'dragonwilds': 1374490}.get(gid, img)
         m = MODS.get(gid)
         if m: g['mods'] = m
@@ -155,7 +158,7 @@ def main():
         if steam: e['app'] = int(re.sub(r'\D', '', steam[0]['d']) or 0)
         if steam and anon != 'True': e['own'] = 1
         idx.append(e); 
-        body = json.dumps(g, ensure_ascii=False, separators=(',', ':')).replace('AMPServer', 'SmithyServer').replace('AMPStaxelServer', 'SmithyServer').replace('ConfigServerName=\\"AMP\\"', 'ConfigServerName=\\"{{$ServerName}}\\"')
+        body = json.dumps(g, ensure_ascii=False, separators=(',', ':')).replace('AMPServer', 'SmithyServer').replace('AMPStaxelServer', 'SmithyServer').replace(' the API, not AMP.', ' the API.').replace(', not AMP', '').replace('ConfigServerName=\\"AMP\\"', 'ConfigServerName=\\"{{$ServerName}}\\"')
         lines.append(gid + '\t' + body)
     os.makedirs(OUT, exist_ok=True)
     json.dump(idx, open(os.path.join(OUT, 'games.idx.json'), 'w', encoding='utf-8'), ensure_ascii=False, separators=(',', ':'))

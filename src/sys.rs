@@ -154,10 +154,10 @@ pub fn port_free(port: i64) -> bool {
 }
 
 // ---------------------------------------------------------------- closing servers
-/// Close a console program the polite way (Ctrl+C), then its windows.
-pub fn ask_to_close(pid: u32) {
+/// Close a console program the polite way (Ctrl+C). False when it has no console to press it in.
+pub fn ask_to_close(pid: u32) -> bool {
     if pid == 0 {
-        return;
+        return true;
     }
     #[cfg(windows)]
     {
@@ -167,24 +167,88 @@ pub fn ask_to_close(pid: u32) {
             let mut c = Command::new(me);
             c.args(["--ctrl-c", &pid.to_string()]);
             hide_window(&mut c);
-            let _ = c.status();
+            return c.status().map(|s| s.success()).unwrap_or(false);
         }
+        false
     }
     #[cfg(not(windows))]
     {
         let _ = Command::new("kill").args(["-INT", &pid.to_string()]).output();
+        true
     }
 }
 
-/// Ask a program's windows to close (for servers that ignore Ctrl+C).
+/// Ask a program's windows to close, shown or not, and tell its message loops to finish.
+/// For servers without a console, and ones that ignore Ctrl+C.
+#[cfg(windows)]
 pub fn close_windows(pid: u32) {
-    if cfg!(windows) && pid != 0 {
-        let mut c = Command::new("taskkill");
-        c.args(["/PID", &pid.to_string(), "/T"]);
-        hide_window(&mut c);
-        let _ = c.output();
+    use core::ffi::c_void;
+    type H = *mut c_void;
+    #[repr(C)]
+    struct ProcEntry { size: u32, usage: u32, pid: u32, heap: usize, module: u32, threads: u32, parent: u32, pri: i32, flags: u32, exe: [u16; 260] }
+    #[repr(C)]
+    struct ThreadEntry { size: u32, usage: u32, tid: u32, owner: u32, pri: i32, delta: i32, flags: u32 }
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn CreateToolhelp32Snapshot(flags: u32, pid: u32) -> H;
+        fn Process32FirstW(h: H, e: *mut ProcEntry) -> i32;
+        fn Process32NextW(h: H, e: *mut ProcEntry) -> i32;
+        fn Thread32First(h: H, e: *mut ThreadEntry) -> i32;
+        fn Thread32Next(h: H, e: *mut ThreadEntry) -> i32;
+        fn CloseHandle(h: H) -> i32;
+    }
+    #[link(name = "user32")]
+    extern "system" {
+        fn EnumWindows(f: extern "system" fn(H, isize) -> i32, l: isize) -> i32;
+        fn GetWindowThreadProcessId(h: H, pid: *mut u32) -> u32;
+        fn PostMessageW(h: H, m: u32, w: usize, l: isize) -> i32;
+        fn PostThreadMessageW(t: u32, m: u32, w: usize, l: isize) -> i32;
+    }
+    extern "system" fn each(h: H, l: isize) -> i32 {
+        // SAFETY: `l` points at the list below for the length of EnumWindows.
+        unsafe {
+            let mut p = 0;
+            GetWindowThreadProcessId(h, &mut p);
+            if (*(l as *const Vec<u32>)).contains(&p) {
+                PostMessageW(h, 0x10, 0, 0); // WM_CLOSE
+            }
+        }
+        1
+    }
+    if pid == 0 {
+        return;
+    }
+    // SAFETY: plain Win32 calls with correctly sized, zeroed structures.
+    unsafe {
+        let snap = CreateToolhelp32Snapshot(2 | 4, 0);
+        if snap as isize == -1 {
+            return;
+        }
+        let mut pids = vec![pid];
+        let mut e: ProcEntry = core::mem::zeroed();
+        e.size = core::mem::size_of::<ProcEntry>() as u32;
+        let mut more = Process32FirstW(snap, &mut e);
+        while more != 0 {
+            if pids.contains(&e.parent) && !pids.contains(&e.pid) {
+                pids.push(e.pid);
+            }
+            more = Process32NextW(snap, &mut e);
+        }
+        EnumWindows(each, &pids as *const _ as isize);
+        let mut t: ThreadEntry = core::mem::zeroed();
+        t.size = core::mem::size_of::<ThreadEntry>() as u32;
+        let mut more = Thread32First(snap, &mut t);
+        while more != 0 {
+            if pids.contains(&t.owner) {
+                PostThreadMessageW(t.tid, 0x12, 0, 0); // WM_QUIT
+            }
+            more = Thread32Next(snap, &mut t);
+        }
+        CloseHandle(snap);
     }
 }
+#[cfg(not(windows))]
+pub fn close_windows(_pid: u32) {}
 
 pub fn kill_tree(pid: u32) {
     if pid == 0 {

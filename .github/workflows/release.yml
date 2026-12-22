@@ -48,8 +48,20 @@ jobs:
         run: |
           python tools/ci/sample_servers.py D:\sample
           $p = Start-Process target\release\server-smithy.exe -ArgumentList '--home','D:\sample' -PassThru
-          if (-not $p.WaitForExit(240000)) { $p.Kill(); Get-Content D:\sample\*.log; throw "The window didn't finish" }
+          $ok = $p.WaitForExit(180000)
+          if (-not $ok) {
+            Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+            $r = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+            $b = New-Object System.Drawing.Bitmap $r.Width, $r.Height
+            [System.Drawing.Graphics]::FromImage($b).CopyFromScreen(0, 0, 0, 0, $b.Size)
+            New-Item -ItemType Directory -Force shots | Out-Null
+            $b.Save("$pwd\shots\desktop.png")
+            $p.Kill()
+          }
           Get-Content D:\sample\*.log
+          python -m pip install -q pillow
+          python tools/ci/print_shots.py shots
+          if (-not $ok) { throw "The window didn't finish" }
           if ((Get-ChildItem shots -Filter *.png).Count -lt 8) { throw "Some screens are missing" }
 
       - uses: actions/upload-artifact@v4

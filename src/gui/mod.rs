@@ -812,10 +812,14 @@ impl Shots {
 impl Gui {
     fn step_shots(&mut self, ctx: &egui::Context) {
         let Some(mut s) = self.shots.take() else { return };
+        if s.wait == 0 {
+            self.app.log(&format!("drawing {}", s.todo.first().map(|x| x.as_str()).unwrap_or("nothing more")));
+        }
         ctx.request_repaint_after(Duration::from_millis(50));
         let got = s.saved.lock().unwrap().take();
         if let Some(image) = got {
             let n = s.todo.remove(0);
+            self.app.log(&format!("picture of {}", n));
             let _ = std::fs::create_dir_all(&s.dir);
             let raw: Vec<u8> = image.pixels().iter().flat_map(|p| [p.r(), p.g(), p.b()]).collect();
             let _ = image::save_buffer(s.dir.join(format!("{}.png", n.replace([':', '/', ' '], "_"))), &raw, image.resolution()[0] as u32, image.resolution()[1] as u32, image::ColorType::Rgb8);

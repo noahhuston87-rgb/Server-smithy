@@ -929,6 +929,7 @@ impl Server {
             let secs = me.p().i64_or("stop_timeout", 90).max(10);
             let pid = me.rt.lock().unwrap().pid;
             let mut polite = false; // closed with Ctrl+C
+            let mut windows_at = 100; // when to try closing its windows (quarter seconds)
             if me.is_mc() {
                 me.send("stop");
             } else {
@@ -945,15 +946,17 @@ impl Server {
                     }
                     _ => {
                         polite = true;
-                        crate::sys::ask_to_close(pid);
+                        if !crate::sys::ask_to_close(pid) {
+                            windows_at = 0; // no console: this is the only polite way
+                        }
                     }
                 }
             }
             for i in 0..secs * 4 {
-                if !me.is_mc() && i == 80 && !polite {
+                if !me.is_mc() && i == 60 && !polite {
                     crate::sys::ask_to_close(pid);
                 }
-                if !me.is_mc() && i == 160 {
+                if !me.is_mc() && i == windows_at {
                     crate::sys::close_windows(pid);
                 }
                 std::thread::sleep(Duration::from_millis(250));
