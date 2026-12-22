@@ -84,7 +84,17 @@ pub fn exe_path(s: &Server, g: &Json) -> Option<PathBuf> {
         return Some(join(&s.dir(), &e));
     }
     let e = expand(s, g, &g.str_or("exe", ""));
-    if e.is_empty() { None } else { Some(join(&root_dir(s, g), &e)) }
+    if e.is_empty() {
+        return None;
+    }
+    let p = join(&root_dir(s, g), &e);
+    // Older or newer versions of the game may name it differently
+    if !p.is_file() {
+        if let Some(o) = arr(g, "exe2").iter().filter_map(|x| x.as_str()).map(|x| join(&root_dir(s, g), x)).find(|x| x.is_file()) {
+            return Some(o);
+        }
+    }
+    Some(p)
 }
 pub fn installed(s: &Server) -> bool {
     of(s).and_then(|g| exe_path(s, &g)).map(|p| p.is_file()).unwrap_or(false)

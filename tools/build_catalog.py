@@ -161,12 +161,14 @@ def main():
             for f in g['set']:
                 if f['k'] in ('$GamePort', '$QueryPort'): f['np'] = 1
         if gid == 'rimworld-together':
+            g['exe2'] = ['GameServer.exe']; g['exe'] = 'RTServer.exe'
             for x in g['stages']:
                 if x.get('d') == 'win-x64.zip': x['d'] = 'Server-win-x64.zip'
             for f in g['set']:
                 if f['k'] == 'ReleaseVersion': f['h'] = 'Empty = the newest, which only works with RimWorld 1.7. If your players are on RimWorld 1.6, use 26.10.15.1. Everyone needs the matching mod version. Update the server after changing this.'; f['ph'] = '26.10.15.1'
         if gid in ('luanti', 'xonotic'): g['twin'] = 1   # only listen to Ctrl+C as console programs
-        if gid == 'insurgency': g['args'] = g['args'].replace('-console', '-game insurgency -console', 1).replace('-nobreakpad', '-condebug', 1)
+        if gid == 'insurgency': g['exe'] = g['exe'].replace('srcds.exe', 'srcds_x64.exe'); g['exe2'] = ['237410/srcds.exe']
+        if gid == 'terraria': g['args'] += ' -noupnp'; g['exits'] = 'save\nexit'
         if gid == 'luanti':
             g['stages'].append({'n': 'Minetest Game', 'k': 'gitrepo', 'd': 'https://github.com/luanti-org/minetest_game', 't': '{{$FullBaseDir}}games/minetest_game'})
         for f in g['set']:

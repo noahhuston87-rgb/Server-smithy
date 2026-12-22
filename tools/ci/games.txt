@@ -1,10 +1,3 @@
 terraria
-space-engineers-generic
 insurgency
 rimworld-together
-wreckfest
-xonotic
-luanti
-satisfactory
-myth-of-empires
-the-front
