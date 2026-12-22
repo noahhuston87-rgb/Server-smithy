@@ -375,6 +375,8 @@ pub fn apply_configs(s: &Server) -> Vec<String> {
         let chosen = stored(s, &k);
         let val = if managed { var(s, &g, &k, 0) } else { expand(s, &g, &raw_value(s, &g, &k)) };
         let cur = get_in(&ent.1, c, &p);
+        // An untouched example file has the example's name and so on, not this server's
+        let stock = !ent.0.is_empty() && g.get("files").map(|x| matches!(x, Json::Obj(m) if m.iter().any(|(_, v)| v.as_str() == Some(ent.0.as_str())))).unwrap_or(false);
         let changed = chosen.is_some() && applied.get(&k).and_then(|x| x.as_str()) != chosen.as_deref();
         // XML configs list every option the game knows; games like 7 Days to Die refuse to start
         // when they find one that isn't theirs (any more).
@@ -382,7 +384,7 @@ pub fn apply_configs(s: &Server) -> Vec<String> {
         if strict && cur.is_none() {
             continue;
         }
-        let missing = cur.is_none() && f.get("d").is_some();
+        let missing = (cur.is_none() || stock) && f.get("d").is_some();
         if !(managed || changed || missing) {
             continue;
         }
@@ -1272,6 +1274,9 @@ pub fn install_now(app: &Arc<App>, s: &Arc<Server>) -> Result<(), String> {
                 return Err(format!("{}: {}", name, e));
             }
         }
+        if has(st, "z") {
+            lift(s, &g);
+        }
     }
     for (p, t) in &keep {
         if util::read_string(p).as_deref() != Some(t.as_str()) {
@@ -1302,6 +1307,27 @@ pub fn install_now(app: &Arc<App>, s: &Arc<Server>) -> Result<(), String> {
     snapshot(s, &g);
     Ok(())
 }
+/// Some archives have everything inside one folder (and games change that now and then). When the
+/// server program turns up exactly one folder too deep, move that folder's contents up.
+fn lift(s: &Server, g: &Json) {
+    let Some(exe) = exe_path(s, g) else { return };
+    let (Some(home), Some(name)) = (exe.parent(), exe.file_name()) else { return };
+    if exe.is_file() || home != base_dir(s, g).as_path() {
+        return;
+    }
+    let Ok(rd) = std::fs::read_dir(home) else { return };
+    let deep: Vec<PathBuf> = rd.flatten().map(|e| e.path()).filter(|p| p.join(name).is_file()).collect();
+    let [d] = deep.as_slice() else { return };
+    let Ok(rd) = std::fs::read_dir(d) else { return };
+    for e in rd.flatten() {
+        let to = home.join(e.file_name());
+        if !to.exists() {
+            let _ = std::fs::rename(e.path(), to);
+        }
+    }
+    let _ = std::fs::remove_dir(d); // only goes when it's empty
+}
+
 pub fn byo_note(g: &Json) -> Option<String> {
     g.get("byo").and_then(|x| x.as_str()).map(|x| x.to_string())
 }
@@ -1411,7 +1437,7 @@ fn quote_paths(args: &str, dir: &str) -> String {
 pub fn command(s: &Server, g: &Json) -> Result<(Command, String), String> {
     let mut exe = exe_path(s, g).ok_or("This game has no server program set. Choose it on the Ports & Launch tab.")?;
     // Unreal servers that ship a console version can be closed properly; the other kind can't.
-    if let Some(n) = exe.file_name().and_then(|n| n.to_str()).filter(|n| n.contains("-Win64-") && !n.ends_with("-Cmd.exe")).and_then(|n| n.strip_suffix(".exe")) {
+    if let Some(n) = exe.file_name().and_then(|n| n.to_str()).filter(|n| (n.contains("-Win64-") || has(g, "twin")) && !n.ends_with("-Cmd.exe")).and_then(|n| n.strip_suffix(".exe")) {
         let (theirs, ours) = (exe.with_file_name(format!("{}-Cmd.exe", n)), exe.with_file_name(format!("{}{}", n, TWIN)));
         if theirs.is_file() {
             exe = theirs;

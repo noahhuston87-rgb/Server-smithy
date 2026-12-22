@@ -165,7 +165,8 @@ def main():
                 if x.get('d') == 'win-x64.zip': x['d'] = 'Server-win-x64.zip'
             for f in g['set']:
                 if f['k'] == 'ReleaseVersion': f['h'] = 'Empty = the newest, which only works with RimWorld 1.7. If your players are on RimWorld 1.6, use 26.10.15.1. Everyone needs the matching mod version. Update the server after changing this.'; f['ph'] = '26.10.15.1'
-        if gid == 'insurgency': g['args'] = g['args'].replace('-console', '-game insurgency -console', 1)
+        if gid in ('luanti', 'xonotic'): g['twin'] = 1   # only listen to Ctrl+C as console programs
+        if gid == 'insurgency': g['args'] = g['args'].replace('-console', '-game insurgency -console', 1).replace('-nobreakpad', '-condebug', 1)
         if gid == 'luanti':
             g['stages'].append({'n': 'Minetest Game', 'k': 'gitrepo', 'd': 'https://github.com/luanti-org/minetest_game', 't': '{{$FullBaseDir}}games/minetest_game'})
         for f in g['set']:
