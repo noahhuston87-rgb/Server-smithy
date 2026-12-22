@@ -16,6 +16,7 @@ quake3-arena
 red-orchestra2
 starbound
 stardew-valley
+stormworks
 subnautica2
 titanfall2
 wolfenstein-et

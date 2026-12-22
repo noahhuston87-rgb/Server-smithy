@@ -601,6 +601,17 @@ impl Gui {
             let part = s.get("progress_part").and_then(|p| p.as_f64()).unwrap_or(-1.0) as f32;
             let msg = s.get("progress").and_then(|p| p.as_str()).unwrap_or("Working…").to_string();
             progress(ui, part, &msg);
+            // A step that wants you to sign in somewhere prints the address
+            if let Some(u) = self.app.get(&id).and_then(|s| sign_in_link(&s.console_since(0).1)) {
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(ic::KEY).color(WARN).size(17.0));
+                    ui.label("This download wants you to sign in on the game's own site.");
+                    if silver(ui, "Open the sign-in page").clicked() {
+                        ui.ctx().open_url(OpenUrl::new_tab(u));
+                    }
+                });
+            }
         } else if s.bool_or("needs_login", false) {
             ui.add_space(8.0);
             Frame::new().fill(WARN.gamma_multiply(0.09)).stroke(Stroke::new(1.0, WARN.gamma_multiply(0.35))).corner_radius(5).inner_margin(Margin::symmetric(12, 8)).show(ui, |ui| {
@@ -741,6 +752,15 @@ impl Gui {
         }
         ctx.request_repaint_after(Duration::from_millis(400));
     }
+}
+
+/// An address for signing in, printed in the last few lines.
+fn sign_in_link(l: &[String]) -> Option<String> {
+    l.iter().rev().take(12).filter_map(|x| {
+        let i = x.find("https://")?;
+        let u: String = x[i..].chars().take_while(|c| !c.is_whitespace() && *c != '"').collect();
+        (u.contains("device") || u.contains("/verify") || u.contains("user_code")).then_some(u)
+    }).max_by_key(|u| u.len())
 }
 
 pub fn progress(ui: &mut Ui, part: f32, msg: &str) {

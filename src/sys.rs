@@ -267,6 +267,22 @@ pub fn kill_tree(pid: u32) {
     let _ = c.output();
 }
 
+/// Started from some places, a program (and everything it starts) ignores Ctrl+C. Game servers
+/// must listen to it.
+pub fn allow_ctrl_c() {
+    #[cfg(windows)]
+    {
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn SetConsoleCtrlHandler(h: *const core::ffi::c_void, add: i32) -> i32;
+        }
+        // SAFETY: a null handler only resets the inherited "ignore" mark.
+        unsafe {
+            SetConsoleCtrlHandler(core::ptr::null(), 0);
+        }
+    }
+}
+
 #[cfg(windows)]
 pub fn send_ctrl_c(pid: u32) -> i32 {
     #[link(name = "kernel32")]

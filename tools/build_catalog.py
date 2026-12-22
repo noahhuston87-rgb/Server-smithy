@@ -45,6 +45,9 @@ def default(c):
 # Asked Steam itself (tools/ci/steam_access.py): these only go to accounts that own the game.
 NEEDS_ACCOUNT = set(open(os.path.join(HERE, 'ci', 'needs_account.txt')).read().split())
 
+_trucks = lambda n: [{'file': '%s/%s' % (n, f), 'from': '%s/%s' % (n, f), 'msg': 'This server needs two files from your own game. In %s, open the console (~), type "export_server_packages" and press Enter. Then start the server again: Server Smithy finds server_packages.sii and server_packages.dat in Documents\\%s and copies them. (The console is switched on with g_console "1" in that folder\'s config.cfg.)' % (n, n)} for f in ('server_packages.sii', 'server_packages.dat')]
+NEED = {'euro-truck-simulator-2': _trucks('Euro Truck Simulator 2'), 'american-truck-simulator': _trucks('American Truck Simulator')}
+
 def field(c, name):
     o = {'k': c['FieldName'], 'l': unbrand(c['DisplayName'], name).strip()}
     cat = (c.get('Subcategory') or c.get('Category') or 'Server').split(':')[0].strip()
@@ -147,6 +150,13 @@ def main():
         g, img, anon = OWN[gid]() if gid in OWN else build(gid)
         g.update(OVERRIDE.get(gid, {}))
         g['stages'] = [x for x in g['stages'] if x['n'] != 'Create Readme File']
+        for x in g['stages']:
+            if x['n'] == 'Manage Mods': x['opt'] = 1   # its script stops when there are no mods
+        g['need'] = NEED.get(gid, [])
+        if not g['need']: del g['need']
+        for f in g['set']:
+            if gid == 'eco' and f['k'] == 'AuthUserToken':
+                f['req'] = 1; f['h'] = 'Eco servers must be signed in to Strange Loop Games. Log in on https://play.eco/account, copy the server token and paste it here.'
         if gid == 'luanti':
             g['stages'].append({'n': 'Minetest Game', 'k': 'gitrepo', 'd': 'https://github.com/luanti-org/minetest_game', 't': '{{$FullBaseDir}}games/minetest_game'})
         for f in g['set']:

@@ -186,6 +186,12 @@ fn var(s: &Server, g: &Json, name: &str, depth: u8) -> String {
             return p.port.to_string();
         }
     }
+    // Templates name some settings by the key they have in the game's file
+    if field(g, n).is_none() {
+        if let Some(k) = arr(g, "set").iter().find(|f| f.str_or("p", "") == n).map(|f| f.str_or("k", "")).filter(|k| k != n) {
+            return var(s, g, &k, depth + 1);
+        }
+    }
     expand_d(s, g, &raw_value(s, g, n), depth + 1)
 }
 
@@ -372,7 +378,7 @@ pub fn apply_configs(s: &Server) -> Vec<String> {
         let changed = chosen.is_some() && applied.get(&k).and_then(|x| x.as_str()) != chosen.as_deref();
         // XML configs list every option the game knows; games like 7 Days to Die refuse to start
         // when they find one that isn't theirs (any more).
-        let strict = c.str_or("type", "") == "xml" && !ent.0.trim().is_empty();
+        let strict = c.str_or("type", "") == "xml" && p.contains("property[@name=") && !ent.0.trim().is_empty();
         if strict && cur.is_none() {
             continue;
         }
@@ -1247,6 +1253,9 @@ pub fn install_now(app: &Arc<App>, s: &Arc<Server>) -> Result<(), String> {
     s.note(&format!("{} {}…", if first { "Installing" } else { "Updating" }, g.str_or("name", "")));
     let stages: Vec<Json> = arr(&g, "stages").iter().filter(|st| wanted(s, &g, st)).cloned().collect();
     let n = stages.len();
+    for d in [root_dir(s, &g), base_dir(s, &g)] {
+        let _ = std::fs::create_dir_all(d);
+    }
     // An update may put the game's stock config files back: keep the user's.
     let keep: Vec<(PathBuf, String)> = if first { vec![] } else { arr(&g, "cfg").iter().map(|c| cfg_path(s, &g, c)).filter_map(|p| util::read_string(&p).map(|t| (p, t))).collect() };
     for (i, st) in stages.iter().enumerate() {
@@ -1267,6 +1276,15 @@ pub fn install_now(app: &Arc<App>, s: &Arc<Server>) -> Result<(), String> {
     for (p, t) in &keep {
         if util::read_string(p).as_deref() != Some(t.as_str()) {
             let _ = util::write_atomic(p, t.as_bytes());
+        }
+    }
+    // Source servers look for Steam's own files, which only PCs with Steam have
+    if let Some(d) = exe_path(s, &g).filter(|e| e.file_name().map(|n| n.eq_ignore_ascii_case("srcds.exe")).unwrap_or(false)).and_then(|e| e.parent().map(|d| d.to_path_buf())) {
+        for f in ["steamclient.dll", "tier0_s.dll", "vstdlib_s.dll"] {
+            let from = steam_dir(app).join(f);
+            if from.is_file() && !d.join(f).exists() && !d.join("bin").join(f).exists() {
+                let _ = std::fs::copy(&from, d.join(f));
+            }
         }
     }
     let notes = apply_configs(s);
@@ -1307,7 +1325,7 @@ pub fn walk(base: &Path, dir: &Path, out: &mut Vec<(String, u64, i64)>) {
             if !SKIP.contains(&n.as_str()) && !real.starts_with(base.canonicalize().unwrap_or_default()) {
                 walk(base, &p, out);
             }
-        } else if ft.is_file() && !n.ends_with(".log") && !n.ends_with(".dmp") && !n.ends_with(".pdb") {
+        } else if ft.is_file() && !n.ends_with(".log") && !n.ends_with(".dmp") && !n.ends_with(".pdb") && !n.ends_with(&TWIN.to_lowercase()) {
             let rel = p.strip_prefix(base).unwrap_or(&p).to_string_lossy().replace('\\', "/");
             out.push((rel, e.metadata().map(|m| m.len()).unwrap_or(0), util::mtime_secs(&p)));
         }
@@ -1340,6 +1358,25 @@ pub fn changed_files(s: &Server) -> Vec<String> {
 }
 
 // ---------------------------------------------------------------- start
+const TWIN: &str = "-Smithy.exe";
+/// Unreal's build tool can make a "-Cmd" twin of a server: the same program marked as a console
+/// one, so Ctrl+C reaches it and it saves before closing. Most games leave it out. Make it the
+/// same way: a copy with that one mark changed. The original isn't touched.
+fn console_twin(exe: &Path, twin: &Path) -> bool {
+    if !cfg!(windows) {
+        return false;
+    }
+    let Ok(mut b) = std::fs::read(exe) else { return false };
+    let u32_at = |b: &[u8], i: usize| b.get(i..i + 4).map(|x| u32::from_le_bytes([x[0], x[1], x[2], x[3]]) as usize);
+    let Some(pe) = u32_at(&b, 0x3c) else { return false };
+    let sub = pe + 24 + 68;
+    if b.get(pe..pe + 4) != Some(b"PE\0\0") || b.get(sub..sub + 2) != Some(&[2, 0]) {
+        return false; // not a program we know, or it's a console one already
+    }
+    b[sub] = 3;
+    std::fs::write(twin, &b).is_ok()
+}
+
 /// Folder names can have spaces: put quotes around our own folder where a recipe left them out,
 /// and drop a closing backslash that would swallow the quote after it.
 fn quote_paths(args: &str, dir: &str) -> String {
@@ -1374,10 +1411,12 @@ fn quote_paths(args: &str, dir: &str) -> String {
 pub fn command(s: &Server, g: &Json) -> Result<(Command, String), String> {
     let mut exe = exe_path(s, g).ok_or("This game has no server program set. Choose it on the Ports & Launch tab.")?;
     // Unreal servers that ship a console version can be closed properly; the other kind can't.
-    if let Some(n) = exe.file_name().and_then(|n| n.to_str()).and_then(|n| n.strip_suffix("-Win64-Shipping.exe")) {
-        let c = exe.with_file_name(format!("{}-Win64-Shipping-Cmd.exe", n));
-        if c.is_file() {
-            exe = c;
+    if let Some(n) = exe.file_name().and_then(|n| n.to_str()).filter(|n| n.contains("-Win64-") && !n.ends_with("-Cmd.exe")).and_then(|n| n.strip_suffix(".exe")) {
+        let (theirs, ours) = (exe.with_file_name(format!("{}-Cmd.exe", n)), exe.with_file_name(format!("{}{}", n, TWIN)));
+        if theirs.is_file() {
+            exe = theirs;
+        } else if util::mtime_secs(&ours) > util::mtime_secs(&exe) || console_twin(&exe, &ours) {
+            exe = ours;
         }
     }
     if !exe.is_file() {
@@ -1423,6 +1462,27 @@ pub fn before_start(app: &Arc<App>, s: &Arc<Server>) -> Result<(), String> {
     let m = missing(s);
     if !m.is_empty() {
         return Err(format!("This server needs {} first. Fill it in on the Game Settings tab; the text beside it says where to get it.", m.join(" and ")));
+    }
+    // Files only the player's own copy of the game can make
+    for f in arr(&g, "need") {
+        let to = join(&base_dir(s, &g), &f.str_or("file", ""));
+        if to.is_file() {
+            continue;
+        }
+        let home = std::env::var("USERPROFILE").unwrap_or_default();
+        let one = std::env::var("OneDrive").unwrap_or_default();
+        let from = f.str_or("from", "");
+        let hit = [format!("{}/Documents/{}", home, from), format!("{}/Documents/{}", one, from)].iter().map(|p| PathBuf::from(native(p))).find(|p| p.is_file());
+        match hit {
+            Some(p) => {
+                if let Some(d) = to.parent() {
+                    let _ = std::fs::create_dir_all(d);
+                }
+                std::fs::copy(&p, &to).map_err(|e| e.to_string())?;
+                s.note(&format!("Copied {} from your own game.", p.file_name().unwrap_or_default().to_string_lossy()));
+            }
+            None => return Err(f.str_or("msg", "")),
+        }
     }
     for st in arr(&g, "pre").iter().filter(|st| wanted(s, &g, st)) {
         if let Err(e) = stage(app, s, &g, st) {

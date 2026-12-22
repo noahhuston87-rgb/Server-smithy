@@ -1108,6 +1108,27 @@ impl Server {
         if hit(0).is_some() {
             self.game_ready();
         }
+        // "Failed to load native lib: msvcr100.dll, Error Code: 126": some then just hang
+        if line.contains(".dll") && (line.contains("Error Code: 126") || line.contains("The specified module could not be found")) && self.status() == Status::Starting {
+            self.push_line(line);
+            let me = self.clone();
+            std::thread::spawn(move || {
+                if me.p().bool_or("parts_tried", false) {
+                    return;
+                }
+                me.note("A Windows part this server needs is missing.");
+                me.rt.lock().unwrap().stop_requested = true;
+                me.kill();
+                for _ in 0..40 {
+                    if !me.is_running() {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(250));
+                }
+                crate::doctor::install_parts(&me);
+            });
+            return;
+        }
         if let Some(Some(n)) = hit(1) {
             let mut rt = self.rt.lock().unwrap();
             rt.online.insert(n.clone(), util::now_secs());

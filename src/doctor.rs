@@ -132,30 +132,53 @@ pub fn install_parts(s: &Arc<Server>) -> bool {
 }
 
 fn parts(s: &Arc<Server>) -> Result<(), String> {
-    const VC: &str = "https://aka.ms/vs/17/release/vc_redist.x64.exe";
-    const DX: &str = "https://download.microsoft.com/download/8/4/A/84A35BF1-DAFE-4AE8-82AF-AD2AE20B6B14/directx_Jun2010_redist.exe";
+    // (file, address, how to install it quietly)
+    const PARTS: &[(&str, &str, &str)] = &[
+        ("vc14x64.exe", "https://aka.ms/vs/17/release/vc_redist.x64.exe", "/install /quiet /norestart"),
+        ("vc14x86.exe", "https://aka.ms/vs/17/release/vc_redist.x86.exe", "/install /quiet /norestart"),
+        ("vc10x64.exe", "https://download.microsoft.com/download/1/6/5/165255E7-1014-4D0A-B094-B6A430A6BFFC/vcredist_x64.exe", "/q /norestart"),
+        ("vc10x86.exe", "https://download.microsoft.com/download/1/6/5/165255E7-1014-4D0A-B094-B6A430A6BFFC/vcredist_x86.exe", "/q /norestart"),
+        ("vc12x64.exe", "https://download.microsoft.com/download/1/6/B/16B06F60-3B20-4FF2-B699-5E9B7962F9AE/VSU_4/vcredist_x64.exe", "/install /quiet /norestart"),
+        ("vc13x64.exe", "https://aka.ms/highdpimfc2013x64enu", "/install /quiet /norestart"),
+        ("directx.exe", "https://download.microsoft.com/download/8/4/A/84A35BF1-DAFE-4AE8-82AF-AD2AE20B6B14/directx_Jun2010_redist.exe", ""),
+    ];
     say(s, "Getting the Visual C++ and DirectX runtimes from Microsoft. Windows will ask for permission to install them.");
     let dir = std::env::temp_dir().join(format!("smithy-parts-{}", util::now_ms()));
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    s.set_progress("Getting the missing Windows parts from Microsoft", -1.0);
-    let (vc, dx) = (dir.join("vc_redist.x64.exe"), dir.join("directx.exe"));
-    crate::jars::http_get(VC, &vc)?;
-    crate::jars::http_get(DX, &dx)?;
     let ps = |t: String| {
         let mut c = std::process::Command::new("powershell");
         c.args(["-NoProfile", "-NonInteractive", "-Command", &t]);
         crate::server::hide_window(&mut c);
         c.output()
     };
-    for f in [&vc, &dx] {
+    let d = dir.display();
+    let mut lines = String::from("@echo off\r\n");
+    let mut got = 0;
+    for (i, (name, url, how)) in PARTS.iter().enumerate() {
+        s.set_progress("Getting the missing Windows parts from Microsoft", i as f32 / PARTS.len() as f32);
+        let f = dir.join(name);
+        if let Err(e) = crate::jars::http_get(url, &f) {
+            say(s, &e);
+            continue;
+        }
         let o = ps(format!("$s = Get-AuthenticodeSignature -LiteralPath '{}'; if ($s.Status -eq 'Valid' -and $s.SignerCertificate.Subject -match 'O=Microsoft Corporation') {{ exit 0 }} else {{ exit 5 }}", f.display())).map_err(|e| e.to_string())?;
         if !o.status.success() {
-            return Err("A download wasn't signed by Microsoft, so nothing was installed.".into());
+            say(s, &format!("{} isn't signed by Microsoft, so it was left out.", name));
+            continue;
+        }
+        got += 1;
+        if *name == "directx.exe" {
+            lines.push_str(&format!("\"{d}\\directx.exe\" /Q /T:\"{d}\\dx\"\r\n\"{d}\\dx\\DXSETUP.exe\" /silent\r\n"));
+        } else {
+            lines.push_str(&format!("\"{d}\\{name}\" {how}\r\n"));
         }
     }
+    if got == 0 {
+        return Err("Couldn't get the missing Windows parts from Microsoft.".into());
+    }
     let bat = dir.join("install.cmd");
-    let d = dir.display();
-    std::fs::write(&bat, format!("@echo off\r\n\"{d}\\vc_redist.x64.exe\" /install /quiet /norestart\r\n\"{d}\\directx.exe\" /Q /T:\"{d}\\dx\"\r\n\"{d}\\dx\\DXSETUP.exe\" /silent\r\nexit /b 0\r\n")).map_err(|e| e.to_string())?;
+    lines.push_str("exit /b 0\r\n");
+    std::fs::write(&bat, &lines).map_err(|e| e.to_string())?;
     s.set_progress("Installing the missing Windows parts", -1.0);
     let o = ps(format!("$p = Start-Process -FilePath '{}' -Verb RunAs -WindowStyle Hidden -Wait -PassThru; exit $p.ExitCode", bat.display().to_string().replace('\'', "''"))).map_err(|e| e.to_string())?;
     let _ = std::fs::remove_dir_all(&dir);
