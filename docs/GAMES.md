@@ -173,7 +173,7 @@ No test had a player join. 146 games are "yes" today.
 | 161 | Zombie Panic! Source | Shooter | yes |  | yes |
 | 162 | Synergy | Shooter | yes | yes |  |
 | 163 | Dino D-Day | Shooter |  | yes |  |
-| 164 | Nuclear Dawn | Shooter |  |  |  |
+| 164 | Nuclear Dawn | Shooter |  | yes |  |
 | 165 | Dystopia | Shooter |  |  | yes |
 | 166 | Arma 2 | Shooter | yes | yes |  |
 | 167 | Titanfall 2 (Northstar) | Shooter | yes | yes |  |
@@ -184,8 +184,8 @@ No test had a player join. 146 games are "yes" today.
 | 172 | Puck | Co-op & party | yes |  | yes |
 | 173 | Knockout City: Private Server Edition | Co-op & party |  | yes |  |
 | 174 | Clone Hero | Co-op & party |  |  | yes |
-| 175 | Broke Protocol | Roleplay & open world | yes |  |  |
-| 176 | Staxel | Sandbox & building | yes |  |  |
+| 175 | Broke Protocol | Roleplay & open world | yes | yes |  |
+| 176 | Staxel | Sandbox & building | yes | yes |  |
 | 177 | Creativerse | Sandbox & building |  |  | needs your key |
 | 178 | Portal Knights | Sandbox & building |  | yes |  |
 | 179 | Luanti | Sandbox & building | yes |  | yes |

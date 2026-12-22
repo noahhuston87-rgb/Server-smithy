@@ -170,6 +170,7 @@ def main():
             for f in g['set']:
                 if f['k'] == 'ReleaseVersion': f['h'] = 'Empty = the newest, which only works with RimWorld 1.7. If your players are on RimWorld 1.6, use 26.10.15.1. Everyone needs the matching mod version. Update the server after changing this.'; f['ph'] = '26.10.15.1'
         if gid in ('luanti', 'xonotic'): g['twin'] = 1   # only listen to Ctrl+C as console programs
+        if gid == 'fistful-of-frags': g['exe'] = g['exe'].replace('srcds.exe', 'srcds_win64.exe'); g['exe2'] = ['295230/srcds.exe']
         if gid in ('insurgency', 'terraria'): g['con'] = 1   # read the console itself
         if gid == 'insurgency': g['exe'] = g['exe'].replace('srcds.exe', 'srcds_x64.exe'); g['exe2'] = ['237410/srcds.exe']
         if gid == 'insurgency':

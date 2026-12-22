@@ -6,8 +6,8 @@ on:
   workflow_dispatch:
     inputs:
       games:
-        description: Game ids separated by commas (tools/games_top.txt lists them)
-        default: valheim,terraria,project-zomboid
+        description: Game ids separated by | (tools/games_top.txt lists them)
+        default: valheim|terraria|project-zomboid
   push:
     branches: [check-games]
 
@@ -39,7 +39,7 @@ jobs:
         run: |
           import json, os
           g = os.environ['GAMES']
-          rows = [x.strip() for x in (g.replace(',', '\n') if g else open('tools/ci/games.txt').read()).split('\n') if x.strip() and not x.startswith('#')]
+          rows = [x.strip() for x in (g.replace('|', '\n') if g else open('tools/ci/games.txt').read()).split('\n') if x.strip() and not x.startswith('#')]
           open(os.environ['GITHUB_OUTPUT'], 'a').write('groups=' + json.dumps(rows) + '\n')
 
   game:
@@ -56,7 +56,9 @@ jobs:
         with:
           name: selftest
       - shell: cmd
-        run: server-smithy.exe --home D:\smithy --selftest "${{ matrix.games }}"
+        env:
+          GAMES: ${{ matrix.games }}
+        run: server-smithy.exe --home D:\smithy --selftest env
 
   access:
     if: github.event_name == 'push' && contains(github.event.head_commit.message, '[access]')

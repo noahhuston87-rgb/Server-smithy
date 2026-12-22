@@ -171,6 +171,7 @@ fn main() {
 
     #[cfg(feature = "selftest")]
     if let Some(l) = after("--selftest") {
+        let l = if l == "env" { std::env::var("GAMES").unwrap_or_default() } else { l };
         std::process::exit(selftest::run(&app, &l));
     }
 

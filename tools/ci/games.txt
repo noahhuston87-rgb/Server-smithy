@@ -1,4 +1,15 @@
+# One job per line: a game id, or "minecraft:loader". Settings, mods and a line to look for
+# can follow: id;Setting=value;file=folder number:Name:text;ws=Workshop ids;want=console text
 fistful-of-frags
-nuclear-dawn
-broke-protocol
-staxel
+minecraft:vanilla
+minecraft:paper
+minecraft:fabric
+minecraft:forge
+minecraft:neoforge
+rust;ModFramework=oxide;file=0:SmithyHello.cs:namespace Oxide.Plugins { [Info(`SmithyHello`, `Smithy`, `1.0.0`)] class SmithyHello : RustPlugin { void Init() { Puts(`SMITHY MOD RUNS`); } } };want=SMITHY MOD RUNS
+valheim;bepinex_install=true;want=BepInEx
+v-rising;BepInExEnabled=true;want=BepInEx
+counter-strike2;InstallMetamod=true;InstallCSSharp=true;want=CSSharp
+seven-days-to-die;file=0:SmithyHello/ModInfo.xml:<?xml version=`1.0`?><xml><Name value=`SmithyHello`/><DisplayName value=`SmithyHello`/><Version value=`1.0.0`/><Description value=`test`/><Author value=`Smithy`/></xml>;want=SmithyHello
+tmodloader14;ws=2563309347
+project-zomboid;ws=2169435993

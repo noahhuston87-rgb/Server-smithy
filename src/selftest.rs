@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 pub fn run(app: &Arc<App>, list: &str) -> i32 {
     let mut bad = 0;
-    for id in list.split(',').map(|x| x.trim()).filter(|x| !x.is_empty()) {
+    for id in list.split('|').map(|x| x.trim()).filter(|x| !x.is_empty()) {
         let t = Instant::now();
         let r = one(app, id);
         let s = t.elapsed().as_secs();
@@ -24,10 +24,48 @@ pub fn run(app: &Arc<App>, list: &str) -> i32 {
     bad
 }
 
+/// "minecraft:fabric": make the server, get its files, and start Java up to the point where
+/// Minecraft asks for its licence to be accepted. Tests don't accept it for anyone.
+fn minecraft(app: &Arc<App>, loader: &str) -> Result<String, String> {
+    let v = crate::newsrv::mc_versions(false)?;
+    let mc = std::env::var("SMITHY_MC").ok().filter(|x| !x.is_empty()).or_else(|| v.get("versions").or(Some(&v)).and_then(|a| a.as_arr()).and_then(|a| a.first()).map(|x| x.as_str().map(|t| t.to_string()).unwrap_or_else(|| x.str_or("id", "")))).ok_or("no versions")?;
+    println!("::group::minecraft {loader} {mc}");
+    let s = crate::newsrv::create(app, &Json::obj().with("name", format!("test mc {loader}")))?;
+    crate::newsrv::start_loader(s.clone(), loader.into(), mc.clone(), String::new());
+    let t = Instant::now();
+    while s.status() == Status::Installing && t.elapsed() < Duration::from_secs(600) {
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    for l in s.console_since(0).1 {
+        println!("{}", l.chars().take(300).collect::<String>());
+    }
+    if s.start().err().as_deref() != Some("EULA_NEEDED") {
+        return Err("start didn't ask for the licence first".into());
+    }
+    let (mut c, shown) = s.build_command()?;
+    println!("{shown}");
+    let o = c.output().map_err(|e| format!("Java: {e}"))?;
+    let out = format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+    println!("{}\n::endgroup::", out.chars().take(6000).collect::<String>());
+    if out.to_lowercase().contains("eula") { Ok(format!("{mc} installed and Java starts it; waits for the licence")) } else { Err("didn't get as far as the licence".into()) }
+}
+
 fn one(app: &Arc<App>, id: &str) -> Result<String, String> {
-    println!("::group::{id}");
+    if let Some(l) = id.strip_prefix("minecraft:") {
+        return minecraft(app, l);
+    }
+    // "rust;ModFramework=oxide;file=0:Hello.cs:<text>;want=Hello loaded": with settings, a mod, and a line to look for
+    let mut parts = id.split(';');
+    let (full, id) = (id, parts.next().unwrap_or(""));
+    let extra: Vec<(&str, &str)> = parts.filter_map(|p| p.split_once('=')).collect();
+    println!("::group::{full}");
     let s = crate::games::create(app, &Json::obj().with("game", id).with("name", format!("test {id}")))?;
     s.profile.lock().unwrap().set("auto_restart", false);
+    let set = extra.iter().filter(|(k, _)| !["file", "want", "ws"].contains(k)).fold(Json::obj(), |j, (k, v)| j.with(k, *v));
+    crate::games::save_settings(&s, &set)?;
+    for (_, v) in extra.iter().filter(|(k, _)| *k == "ws") {
+        println!("{}", crate::gamemods::ws_add(&s, v)?);
+    }
     let mut seen = 0;
     let mut show = || {
         let (n, l) = s.console_since(seen);
@@ -39,6 +77,16 @@ fn one(app: &Arc<App>, id: &str) -> Result<String, String> {
     let r = (|| {
         crate::games::install_now(app, &s).map_err(|e| format!("install: {e}"))?;
         show();
+        for (_, v) in extra.iter().filter(|(k, _)| *k == "file") {
+            let mut p = v.splitn(3, ':');
+            let (dir, name, text) = (p.next().unwrap_or("0").parse().unwrap_or(0), p.next().unwrap_or(""), p.next().unwrap_or(""));
+            // "Folder/file" becomes a mod folder, a plain name a single file
+            let tmp = std::env::temp_dir().join(format!("smithy-mod-{}", crate::util::now_ms()));
+            let f = tmp.join(name);
+            std::fs::create_dir_all(f.parent().unwrap()).map_err(|e| e.to_string())?;
+            std::fs::write(&f, text.replace('`', "\"")).map_err(|e| e.to_string())?;
+            println!("{}", crate::gamemods::add(&s, dir, &tmp.join(name.split('/').next().unwrap_or("")))?);
+        }
         let need = crate::games::missing(&s);
         if !need.is_empty() {
             return Ok(format!("installed; needs {} from you to start", need.join(", ")));
@@ -66,6 +114,17 @@ fn one(app: &Arc<App>, id: &str) -> Result<String, String> {
         show();
         if s.status() != Status::Running {
             return Err("came up, then stopped by itself".into());
+        }
+        for (_, w) in extra.iter().filter(|(k, _)| *k == "want") {
+            let t = Instant::now();
+            while !s.console_since(0).1.iter().any(|l| l.contains(w)) {
+                if t.elapsed() > Duration::from_secs(90) {
+                    return Err(format!("running, but never said \"{w}\""));
+                }
+                std::thread::sleep(Duration::from_secs(1));
+                show();
+            }
+            println!("[found] {w}");
         }
         let open: Vec<String> = crate::sys::listening().into_iter().filter(|l| s.all_ports().iter().any(|p| p.port == l.1)).map(|l| format!("{}/{}", l.0, l.1)).collect();
         let t = Instant::now();

@@ -2,6 +2,7 @@ arma2
 arma3
 assetto-corsa
 assetto-corsa-comp
+broke-protocol
 carrier-command2
 dayz-original
 dino-d-day
@@ -9,6 +10,7 @@ factorio
 killing-floor
 knockout-city
 motortown
+nuclear-dawn
 openrct2
 openttd
 over-the-top-wwi
@@ -17,6 +19,7 @@ quake3-arena
 red-orchestra2
 starbound
 stardew-valley
+staxel
 stormworks
 subnautica2
 synergy
