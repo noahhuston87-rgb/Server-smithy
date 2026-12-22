@@ -10,7 +10,12 @@ use std::process::{Command, Stdio};
 use std::sync::Arc;
 
 fn version_in(s: &str) -> Option<String> {
-    // first "1.N" or "1.N.N" in the string
+    // first "1.N" or "1.N.N" in the string, or a year version ("26.1", "26.4.1")
+    if let Some(m) = fancy_regex::Regex::new(r"(?<!\d)(?<!\d\.)(2[6-9]|3\d)\.[1-9](\.\d+)?(?!\d)").ok().and_then(|r| r.find(s).ok().flatten()) {
+        if !s[..m.start()].contains("1.") {
+            return Some(m.as_str().to_string());
+        }
+    }
     let b = s.as_bytes();
     let mut i = 0;
     while i + 3 <= b.len() {
@@ -68,7 +73,7 @@ pub fn classify_jar(path: &Path) -> Json {
         }
         runnable = false;
         note = "This is an installer, not a server. Server Smithy will run it to install the server.".into();
-    } else if has("net/fabricmc/installer/") {
+    } else if has("net/fabricmc/installer/") && !has("install.properties") && !main.ends_with("ServerLauncher") {
         kind = "fabric-installer";
         runnable = false;
         note = "This is the Fabric installer. Use Install mod loader instead.".into();
@@ -229,12 +234,15 @@ pub fn detect_server(dir: &Path) -> Json {
 }
 
 // ---------------------------------------------------------------- downloads
+/// Paper and others want to know which program is asking and where to find its makers.
+pub const UA: &str = concat!("ServerSmithy/", env!("CARGO_PKG_VERSION"), " (https://github.com/noahhuston87-rgb/Server-smithy)");
+
 pub fn http_get(url: &str, dest: &Path) -> Result<(), String> {
     if let Some(p) = dest.parent() {
         let _ = std::fs::create_dir_all(p);
     }
     let mut c = Command::new("curl");
-    c.args(["-fsSL", "--retry", "2", "-A", "ServerSmithy", "-o"]).arg(dest).arg(url);
+    c.args(["-fsSL", "--retry", "2", "-A", UA, "-o"]).arg(dest).arg(url);
     hide_window(&mut c);
     let o = c.output().map_err(|e| format!("Could not run curl ({}). Windows 10/11 includes curl.exe.", e))?;
     if !o.status.success() {
@@ -335,6 +343,17 @@ pub fn do_install(server: &Arc<Server>, loader: &str, mc: &str, lver: &str) -> R
     let loader = loader.to_lowercase();
     server.note(&format!("Installing {} {} {}...", loader, mc, lver));
     let jar_name;
+    crate::doctor::ensure_java(server, mc)?;
+    // No loader version chosen: the newest finished one
+    let newest;
+    let lver = if lver.is_empty() && (loader == "forge" || loader == "neoforge") {
+        let v = crate::newsrv::loader_versions(&loader, mc)?;
+        let l: Vec<String> = v.as_arr().map(|a| a.iter().filter_map(|x| x.as_str().map(|t| t.to_string())).collect()).unwrap_or_default();
+        newest = l.iter().find(|x| !x.contains("beta") && !x.contains("alpha")).or(l.first()).cloned().ok_or(format!("There is no {} for Minecraft {} yet", loader, mc))?;
+        newest.as_str()
+    } else {
+        lver
+    };
     match loader.as_str() {
         "vanilla" => {
             let url = vanilla_url(mc, &dir)?;
@@ -344,11 +363,18 @@ pub fn do_install(server: &Arc<Server>, loader: &str, mc: &str, lver: &str) -> R
         }
         "paper" | "purpur" => {
             let url = if loader == "paper" {
-                let b = http_json(&format!("https://api.papermc.io/v2/projects/paper/versions/{}/builds", mc), &dir)?;
-                let last = b.get("builds").and_then(|a| a.as_arr()).and_then(|a| a.last()).cloned().ok_or("no Paper builds for that version")?;
-                let build = last.i64_or("build", 0);
-                let name = last.get("downloads").and_then(|d| d.get("application")).map(|a| a.str_or("name", "")).unwrap_or_default();
-                format!("https://api.papermc.io/v2/projects/paper/versions/{}/builds/{}/downloads/{}", mc, build, name)
+                let b = http_json(&format!("https://fill.papermc.io/v3/projects/paper/versions/{}/builds", mc), &dir)?;
+                let all = b.as_arr().ok_or("no Paper builds for that version")?;
+                // Newest first; a stable one if there is any
+                let pick = all.iter().find(|x| x.str_or("channel", "") == "STABLE").or(all.first()).ok_or("Paper has no build for that Minecraft version yet")?;
+                if pick.str_or("channel", "") != "STABLE" {
+                    server.note(&format!("Paper only has a {} build for {} so far. Keep backups.", pick.str_or("channel", "test").to_lowercase(), mc));
+                }
+                let u = pick.get("downloads").and_then(|d| d.get("server:default")).map(|a| a.str_or("url", "")).unwrap_or_default();
+                if !u.starts_with("https://") {
+                    return Err("Paper has no download for that version".into());
+                }
+                u
             } else {
                 format!("https://api.purpurmc.org/v2/purpur/{}/latest/download", mc)
             };
@@ -383,9 +409,6 @@ pub fn do_install(server: &Arc<Server>, loader: &str, mc: &str, lver: &str) -> R
                     format!("neoforge-{}-installer.jar", lver),
                 )
             };
-            if lver.is_empty() {
-                return Err("Enter the loader version (e.g. 47.2.0)".into());
-            }
             server.note(&format!("Downloading {}", url));
             let inst = dir.join(&file);
             http_get(&url, &inst)?;
@@ -441,7 +464,7 @@ pub fn java_major(v: &str) -> u32 {
 pub fn java_needed(mc: &str) -> u32 {
     let minor = crate::server::mc_minor(mc);
     let patch: u32 = mc.split('.').nth(2).and_then(|p| p.parse().ok()).unwrap_or(0);
-    if minor <= 16 { 8 } else if minor == 17 { 16 } else if minor < 20 || (minor == 20 && patch <= 4) { 17 } else { 21 }
+    if minor >= 26 { 25 } else if minor <= 16 { 8 } else if minor == 17 { 16 } else if minor < 20 || (minor == 20 && patch <= 4) { 17 } else { 21 }
 }
 
 pub fn find_javas() -> Vec<Json> {
@@ -519,5 +542,10 @@ mod tests {
         assert_eq!(java_needed("1.12.2"), 8);
         assert_eq!(java_needed("1.20.1"), 17);
         assert_eq!(java_needed("1.21.1"), 21);
+        assert_eq!(java_needed("26.4.1"), 25);
+        assert_eq!(version_in("minecraft_server.26.4.1.jar").as_deref(), Some("26.4.1"));
+        assert_eq!(version_in("fabric-server-mc.26.1-loader.0.20.1.jar").as_deref(), Some("26.1"));
+        assert_eq!(version_in("forge-1.12.2-14.23.5.jar").as_deref(), Some("1.12.2"));
+        assert_eq!(version_in("neoforge-26.4.1.5.jar").as_deref(), Some("26.4.1"));
     }
 }

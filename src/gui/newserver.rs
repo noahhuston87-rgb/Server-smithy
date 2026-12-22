@@ -436,7 +436,7 @@ impl Gui {
                         combo(ui, "mcver", 170.0, &mut self.new.ver, &l);
                     }
                     None => {
-                        ui.add(input(&mut self.new.ver, 150.0).hint_text("1.21.1").id_salt("mcver-text"));
+                        ui.add(input(&mut self.new.ver, 150.0).hint_text("26.1").id_salt("mcver-text"));
                         if self.bus.error(&p).is_some() {
                             ui.label(small("Couldn't load the list. Type the version."));
                         } else {

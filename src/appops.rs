@@ -43,7 +43,7 @@ pub fn download_java(app: &Arc<App>, ver: u32) {
             let file = dir.join(format!(".download-java-{}.{}", ver, ext));
             set_job(ver, "working", "Downloading from adoptium.net (about 40-50 MB)…");
             let mut c = Command::new("curl");
-            c.args(["-fsSL", "--retry", "2", "-o"]).arg(&file).arg(&url);
+            c.args(["-fsSL", "--retry", "2", "-A", crate::jars::UA, "-o"]).arg(&file).arg(&url);
             hide_window(&mut c);
             let o = c.output().map_err(|e| format!("couldn't run curl: {}", e))?;
             if !o.status.success() {

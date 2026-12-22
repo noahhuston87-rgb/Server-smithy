@@ -19,7 +19,7 @@ fn tmp_file(ext: &str) -> PathBuf {
 pub fn get_json(url: &str, headers: &[(&str, &str)]) -> Result<Json, String> {
     let out = tmp_file("json");
     let mut c = Command::new("curl");
-    c.args(["-fsSL", "--retry", "2", "--max-time", "60", "-A", "ServerSmithy/3.0 (github.com/serversmithy)"]);
+    c.args(["-fsSL", "--retry", "2", "--max-time", "60", "-A", crate::jars::UA]);
     for (k, v) in headers {
         c.arg("-H").arg(format!("{}: {}", k, v));
     }
@@ -57,7 +57,7 @@ fn download_all(server: &Server, files: &[(String, PathBuf)]) -> Result<(), Stri
         }
         std::fs::write(&cfg, t).map_err(|e| e.to_string())?;
         let mut c = Command::new("curl");
-        c.args(["-fsSL", "--retry", "3", "--parallel", "--parallel-max", "8", "-A", "ServerSmithy/3.0", "-K"]).arg(&cfg);
+        c.args(["-fsSL", "--retry", "3", "--parallel", "--parallel-max", "8", "-A", crate::jars::UA, "-K"]).arg(&cfg);
         hide_window(&mut c);
         let o = c.output().map_err(|e| format!("couldn't run curl: {}", e))?;
         let _ = std::fs::remove_file(&cfg);
@@ -124,7 +124,8 @@ pub fn loader_versions(loader: &str, mc: &str) -> Result<Json, String> {
         "neoforge" => {
             // NeoForge 21.1.x is for Minecraft 1.21.1, 20.4.x for 1.20.4 ...
             let parts: Vec<&str> = mc.split('.').collect();
-            let prefix = format!("{}.{}.", parts.get(1).unwrap_or(&"0"), parts.get(2).unwrap_or(&"0"));
+            // and since 2026 the Minecraft version comes first: 26.1.0.x for 26.1, 26.4.1.x for 26.4.1
+            let prefix = if crate::server::mc_minor(mc) >= 26 { format!("{}.{}.{}.", parts[0], parts.get(1).unwrap_or(&"0"), parts.get(2).unwrap_or(&"0")) } else { format!("{}.{}.", parts.get(1).unwrap_or(&"0"), parts.get(2).unwrap_or(&"0")) };
             maven_versions("https://maven.neoforged.net/releases/net/neoforged/neoforge/maven-metadata.xml")?.into_iter().filter(|x| x.starts_with(&prefix)).collect()
         }
         "fabric" => get_json("https://meta.fabricmc.net/v2/versions/loader", &[])?

@@ -6,7 +6,7 @@ Most hosted first.
 - **Account**: Steam only gives the server to an account that owns the game, so a window asks you to sign in.
 - **Tested**: "yes" means an automatic test installed it and it started on a clean Windows PC. "needs your key" means it installed, but needs a key, token or name from you before it starts. Blank means it has not been seen running yet.
 
-No test had a player join. 146 games are "yes" today.
+No test had a player join. 147 games are "yes" today.
 
 | # | Game | Kind | Mods | Account | Tested |
 |---|---|---|---|---|---|
@@ -168,7 +168,7 @@ No test had a player join. 146 games are "yes" today.
 | 156 | Chivalry: Medieval Warfare | Shooter | yes |  | yes |
 | 157 | Contagion | Shooter | yes |  | yes |
 | 158 | Alien Swarm: Reactive Drop | Shooter | yes |  | yes |
-| 159 | Fistful of Frags | Shooter | yes |  |  |
+| 159 | Fistful of Frags | Shooter | yes |  | yes |
 | 160 | Pirates, Vikings, & Knights II | Shooter | yes |  | yes |
 | 161 | Zombie Panic! Source | Shooter | yes |  | yes |
 | 162 | Synergy | Shooter | yes | yes |  |

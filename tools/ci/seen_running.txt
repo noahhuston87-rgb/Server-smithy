@@ -144,3 +144,4 @@ ut2004
 ut99
 xonotic
 teeworlds
+fistful-of-frags

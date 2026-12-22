@@ -179,7 +179,11 @@ pub fn log_message(line: &str) -> &str {
 }
 
 /// Parse "1.20.1" -> (1, 20, 1).
+/// Since 2026 versions start with the year ("26.1"): those count as newer than any "1.x".
 pub fn mc_minor(v: &str) -> u32 {
+    if let Some(y) = v.split('.').next().and_then(|x| x.parse::<u32>().ok()).filter(|y| *y >= 26) {
+        return y;
+    }
     v.split('.').nth(1).and_then(|x| x.split(|c: char| !c.is_ascii_digit()).next()).and_then(|x| x.parse().ok()).unwrap_or(20)
 }
 
@@ -1639,6 +1643,7 @@ mod tests {
         assert!(!is_death_message("has made the advancement [Stone Age]"));
         assert_eq!(parse_nums("[1.5d, 64.0d, -3.25d]"), vec![1.5, 64.0, -3.25]);
         assert_eq!(mc_minor("1.12.2"), 12);
+        assert_eq!(mc_minor("26.1"), 26);
         assert_eq!(strip_ansi("\u{1b}[32mhi\u{1b}[0m"), "hi");
     }
 }

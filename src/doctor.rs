@@ -539,6 +539,22 @@ fn repair_then_start(s: &Arc<Server>, what: &str, job: impl FnOnce(&Arc<Server>)
     format!("Self-repair: {} The server will start by itself when that's done.", what)
 }
 
+/// Get the Java this Minecraft version needs if the PC doesn't have it.
+pub fn ensure_java(s: &Arc<Server>, mc: &str) -> Result<(), String> {
+    let set = s.p().str_or("java", "auto");
+    if mc.is_empty() || !cfg!(windows) || !(set.trim().is_empty() || set.eq_ignore_ascii_case("auto")) {
+        return Ok(());
+    }
+    let need = crate::jars::java_needed(mc);
+    if crate::jars::find_javas().iter().any(|j| j.i64_or("major", 0) == need as i64 || need != 8 && j.i64_or("major", 0) >= need as i64) {
+        return Ok(());
+    }
+    let Some(app) = app() else { return Ok(()) };
+    say(s, &format!("Minecraft {} needs Java {}, which isn't installed - downloading it.", mc, need));
+    crate::appops::download_java(app, need);
+    wait_java(need)
+}
+
 fn wait_java(ver: u32) -> Result<(), String> {
     for _ in 0..900 {
         std::thread::sleep(std::time::Duration::from_secs(1));
