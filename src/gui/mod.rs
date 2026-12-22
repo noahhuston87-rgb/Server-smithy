@@ -19,7 +19,7 @@ use bus::{Bus, Draft};
 use eframe::egui::{self, *};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use theme::*;
 
@@ -29,10 +29,11 @@ pub use overlay::run as run_overlay;
 pub static SHOW: AtomicBool = AtomicBool::new(false);
 /// The user really wants to close (tray > exit, update).
 pub static EXIT: AtomicBool = AtomicBool::new(false);
-static CTX: OnceLock<egui::Context> = OnceLock::new();
+static CTX: Mutex<Option<egui::Context>> = Mutex::new(None);
 
 pub fn wake() {
-    if let Some(c) = CTX.get() {
+    let c = CTX.lock().unwrap().clone();
+    if let Some(c) = c {
         c.request_repaint();
     }
 }
@@ -112,17 +113,25 @@ pub fn run(app: Arc<App>, hidden: bool) {
     if let Some(i) = icon {
         vp = vp.with_icon(i);
     }
-    let opts = eframe::NativeOptions { viewport: vp, renderer: if cfg!(windows) { eframe::Renderer::Wgpu } else { eframe::Renderer::Glow }, centered: true, persist_window: false, ..Default::default() };
-    let a2 = app.clone();
-    let r = eframe::run_native(
-        "Server Smithy",
-        opts,
-        Box::new(move |cc| {
-            theme::install(&cc.egui_ctx);
-            let _ = CTX.set(cc.egui_ctx.clone());
-            Ok(Box::new(Gui::new(a2, &cc.egui_ctx, hidden)))
-        }),
-    );
+    let open = |renderer| {
+        let a2 = app.clone();
+        let opts = eframe::NativeOptions { viewport: vp.clone(), renderer, centered: true, persist_window: false, ..Default::default() };
+        eframe::run_native(
+            "Server Smithy",
+            opts,
+            Box::new(move |cc| {
+                theme::install(&cc.egui_ctx);
+                *CTX.lock().unwrap() = Some(cc.egui_ctx.clone());
+                Ok(Box::new(Gui::new(a2, &cc.egui_ctx, hidden)))
+            }),
+        )
+    };
+    // DirectX/Vulkan first; OpenGL for PCs and drivers that can't.
+    let mut r = open(if cfg!(windows) { eframe::Renderer::Wgpu } else { eframe::Renderer::Glow });
+    if let (true, Err(e)) = (cfg!(windows), &r) {
+        app.log(&format!("Trying OpenGL, because: {}", e));
+        r = open(eframe::Renderer::Glow);
+    }
     if let Err(e) = r {
         app.log(&format!("The window couldn't open: {}", e));
         rfd::MessageDialog::new().set_level(rfd::MessageLevel::Error).set_title("Server Smithy").set_description(format!("Server Smithy couldn't open its window.\n\n{}\n\nUpdating your graphics driver usually fixes this.", e)).show();

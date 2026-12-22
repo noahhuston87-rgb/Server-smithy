@@ -687,7 +687,7 @@ impl Gui {
         });
     }
     fn logo_ctx(&self) -> egui::Context {
-        super::CTX.get().cloned().unwrap_or_default()
+        super::CTX.lock().unwrap().clone().unwrap_or_default()
     }
 
     // ---------------------------------------------------------------- join drawer

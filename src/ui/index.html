@@ -228,6 +228,7 @@ async function api(path,body,raw){
 function toast(m,e){const t=document.createElement("div");t.className="toast"+(e?" err":"");t.textContent=m;document.body.appendChild(t);setTimeout(()=>t.remove(),e?6000:2800)}
 const run=async f=>{try{return await f()}catch(e){toast(e.message,true)}};
 const sv=id=>S.state?.servers.find(s=>s.id===id);
+const isGame=()=>sv(S.sel)?.minecraft===false;
 const SID=()=>enc(S.sel);
 function fmtTime(s){return s?new Date(s*1000).toLocaleString([], {dateStyle:"medium",timeStyle:"short"}):""}
 function ago(s){if(!s)return"never";const d=Math.max(0,Date.now()/1000-s);if(d<60)return"just now";if(d<3600)return Math.floor(d/60)+" min ago";if(d<86400)return Math.floor(d/3600)+" h ago";const n=Math.floor(d/86400);return n+(n===1?" day ago":" days ago")}
@@ -297,7 +298,7 @@ async function refreshState(){
 }
 function select(id){
   if(S.sel!==id){S.sel=id;S.seq=0;S.lines=[];S.players=null;S.psel=null;S.dat=null;S.info=null;S.quick=null;S.msFile=null;S.msText=null}
-  S.page=null;renderList();
+  S.page=null;if(isGame()&&!["console","restarts"].includes(S.tab))S.tab="console";renderList();
   loadInfo().then(()=>{renderHead();renderTab()});
 }
 async function loadInfo(){if(S.sel)try{S.info=await api(`s/${SID()}/info`)}catch(e){}}
@@ -307,7 +308,7 @@ function renderHead(){
   const up=st==="running"&&s.started_at?dur(Date.now()/1000-s.started_at):"-";
   const nr=s.next_restart?dur(s.next_restart-Date.now()/1000):"-";
   $("#head").innerHTML=`<div class="hrow"><div class="av big">${esc(s.name.trim()[0].toUpperCase())}</div>
-    <div style="min-width:0"><h1>${esc(s.name)}</h1><div class="sub">${esc(LOADER[s.loader]||s.loader)} · Minecraft ${esc(s.mc_version||"?")} · ${gb(s.max_ram_mb)} max RAM</div></div>
+    <div style="min-width:0"><h1>${esc(s.name)}</h1><div class="sub">${s.minecraft===false?esc(s.game_name):`${esc(LOADER[s.loader]||s.loader)} · Minecraft ${esc(s.mc_version||"?")} · ${gb(s.max_ram_mb)} max RAM`}</div></div>
     <div class="hbtns">
       ${running?`<button id="bStop" ${st==="stopping"?"disabled":""}>■&nbsp; Stop</button>`:`<button class="silver" id="bStart" ${st==="installing"?"disabled":""}>▶&nbsp; Start</button>`}
       <button id="bCancel" ${st==="starting"||st==="stopping"?"":"disabled"} title="Force close">■&nbsp; Cancel</button>
@@ -319,11 +320,11 @@ function renderHead(){
       <div class="stat"><div class="caps">Status</div><div class="v"><span class="d ${st}"></span>${s.sleeping?"Sleeping":st[0].toUpperCase()+st.slice(1)}</div></div>
       <div class="stat"><div class="caps">Uptime</div><div class="v">${up}</div></div>
       <div class="stat"><div class="caps">Players</div><div class="v">${running?s.online.length:"-"}</div></div>
-      <div class="stat"><div class="caps">Memory</div><div class="v">${running&&s.mem_mb?`${(s.mem_mb/1024).toFixed(1)} / ${gb(s.max_ram_mb)}`:"-"}</div></div>
+      <div class="stat"><div class="caps">Memory</div><div class="v">${running&&s.mem_mb?`${(s.mem_mb/1024).toFixed(1)}${s.minecraft===false?" GB":" / "+gb(s.max_ram_mb)}`:"-"}</div></div>
       <div class="stat"><div class="caps">Port</div><div class="v">${s.port}</div></div>
       <div class="stat"><div class="caps">Next restart</div><div class="v">${nr}</div></div>
     </div>
-    <div class="tabs">${[["console","Console"],["launch","Launch & RAM"],["restarts","Restarts"],["mods","Mods"],["modset","Mod Settings"],["rules","Game Rules"],["players","Players"],["settings","Settings"],["spawns","Spawns"]].map(([k,l])=>`<button class="tab ${S.tab===k?"on":""}" data-t="${k}">${l}</button>`).join("")}</div>`;
+    <div class="tabs">${[["console","Console"],["launch","Launch & RAM"],["restarts","Restarts"],["mods","Mods"],["modset","Mod Settings"],["rules","Game Rules"],["players","Players"],["settings","Settings"],["spawns","Spawns"]].filter(t=>s.minecraft!==false||["console","restarts"].includes(t[0])).map(([k,l])=>`<button class="tab ${S.tab===k?"on":""}" data-t="${k}">${l}</button>`).join("")}</div>`;
   $$("#head .tab").forEach(b=>b.onclick=()=>{if(S.tab==="modset"&&S.msDirty&&!confirm("Discard unsaved changes to "+S.msFile+"?"))return;S.msDirty=false;S.tab=b.dataset.t;renderHead();renderTab()});
   const b=(id,f)=>{const e=$("#"+id);if(e)e.onclick=f};
   b("bStart",startServer);b("bStop",()=>run(async()=>{await api(`s/${SID()}/stop`,{});refreshState()}));
@@ -390,11 +391,11 @@ function tabConsole(){
      <input id="lsearch" placeholder="Search the log" value="${esc(S.search)}" style="width:210px">
      <label class="chk">${sw("follow",S.follow)} Follow</label>
      <button class="ghost" id="ccopy">⧉ Copy</button><button class="ghost" id="cclear">✕ Clear view</button>
-     <span class="spacer"></span><button class="ghost" id="tgl">${S.drawer?"":"Commands ◂"}</button></div>
+     <span class="spacer"></span><button class="ghost" id="tgl">${S.drawer||isGame()?"":"Commands ◂"}</button></div>
    <div class="cwrap"><div class="out" id="out"></div>
-     <div class="drawer ${S.drawer?"":"closed"}" id="drawer"></div></div>
+     <div class="drawer ${S.drawer&&!isGame()?"":"closed"}" id="drawer"></div></div>
    <div class="qa" id="qa"></div>
-   <div class="cin"><span class="sl">/</span><input id="cmd" placeholder="Type a command and press Enter  -  e.g.  say hello,  op Steve,  time set day" autocomplete="off"><button class="silver" id="send">➤ Send</button></div>`;
+   <div class="cin"><span class="sl">${isGame()?">":"/"}</span><input id="cmd" placeholder="${isGame()?"Type a server command and press Enter":"Type a command and press Enter  -  e.g.  say hello,  op Steve,  time set day"}" autocomplete="off"><button class="silver" id="send">➤ Send</button></div>`;
   const out=$("#out");out.innerHTML=S.lines.map(lineHtml).join("");out.scrollTop=out.scrollHeight;
   $$("[data-f]").forEach(b=>b.onclick=()=>{S.filter=b.dataset.f;tabConsole()});
   $("#lsearch").oninput=e=>{S.search=e.target.value.toLowerCase();$$("#out>div").forEach((d,i)=>{const l=S.lines[i];if(l!==undefined)d.classList.toggle("h",!visible(l,lineClass(l)))})};
@@ -404,7 +405,7 @@ function tabConsole(){
   $("#tgl").onclick=()=>{S.drawer=true;tabConsole()};
   const send=()=>{const c=$("#cmd").value.trim().replace(/^\//,"");if(!c)return;S.hist.unshift(c);S.hi=-1;$("#cmd").value="";run(()=>api(`s/${SID()}/command`,{cmd:c}))};
   $("#send").onclick=send;
-  const sug=attachSuggest($("#cmd"),"cmd",$(".cin"));
+  const sug=isGame()?{close(){}}:attachSuggest($("#cmd"),"cmd",$(".cin"));
   $("#cmd").onkeydown=e=>{if(e.key==="Enter")sug.close();if(e.key==="Enter")send();else if(e.key==="ArrowUp"){S.hi=Math.min(S.hi+1,S.hist.length-1);if(S.hist[S.hi])$("#cmd").value=S.hist[S.hi];e.preventDefault()}else if(e.key==="ArrowDown"){S.hi=Math.max(S.hi-1,-1);$("#cmd").value=S.hi<0?"":S.hist[S.hi];e.preventDefault()}};
   renderDrawer();renderQuick();
 }
@@ -434,7 +435,7 @@ async function pollConsole(){
   }catch(e){}
 }
 async function renderDrawer(){
-  const d=$("#drawer");if(!d||!S.drawer)return;
+  const d=$("#drawer");if(!d||!S.drawer||isGame())return;
   if(!S.cmds)S.cmds=await run(()=>api("commands"))||[];
   d.innerHTML=`<div class="row"><span class="mich" style="font-size:13px;letter-spacing:.06em">COMMANDS</span><span class="spacer"></span><button class="ghost small" id="dhide">Hide ▸</button></div>
     <input id="csearch" placeholder="Search commands" style="margin-top:10px">
@@ -677,7 +678,7 @@ async function tabRestarts(){
     <div class="row"><label class="chk">${sw("rauto",p.auto_restart)} Automatically restart if the server crashes</label></div>
     <div class="row" style="margin-top:10px">Wait <input id="rdelay" type="number" min="0" value="${p.crash_delay}"> seconds before restarting. Give up after <input id="rmax" type="number" min="1" value="${p.crash_max}"> crashes in 10 minutes.</div>
     <div class="row" style="margin-top:10px"><label class="chk">${sw("ringame",p.ingame_stop_restart)} Also restart when someone types /stop in-game (handy for ops)</label></div>
-    <div class="help" style="margin-top:8px">Frozen servers: Minecraft's built-in watchdog (max-tick-time on the Settings tab, default 60s) kills a frozen server, and Server Smithy then restarts it like a crash.</div></div>
+    <div class="help" style="margin-top:8px">Frozen Minecraft servers: the built-in watchdog (max-tick-time on the Settings tab, default 60s) kills a frozen server, and Server Smithy then restarts it like a crash.</div></div>
    <div class="card"><span class="caps">Scheduled restarts (clears lag / memory leaks, common for modded servers)</span>
     <div class="row"><label class="chk"><input type="radio" name="rm" value="off" ${r.mode!=="interval"&&r.mode!=="daily"?"checked":""}> No scheduled restarts</label></div>
     <div class="row" style="margin-top:8px"><label class="chk"><input type="radio" name="rm" value="interval" ${r.mode==="interval"?"checked":""}> Every</label><input id="rhours" type="number" step="0.5" min="0.5" value="${r.interval_hours}"> hours (counted from when the server started)</div>
@@ -1021,7 +1022,7 @@ async function pageDiag(){
   $("#body").innerHTML=`<div class="row" style="margin-bottom:6px"><div class="help" style="flex:1">Health checks for every server, updated every few seconds. Use <b style="color:var(--text)">Ask Claude</b> to get help fixing a problem.</div><span class="dim">Updated ${now}</span><button id="dnow">Check now</button><button id="dweb">Web remote panel…</button></div>
    ${all.length?all.map(d=>`<div class="card" style="border-left:3px solid ${d.worst==="ok"?"#3a6b50":d.worst==="warn"?"#8a6a2c":"#a33a3a"}">
      <div style="font-size:18px">${esc(d.name)}</div>
-     <div class="dim" style="font-size:13px;margin-bottom:10px">${d.worst==="ok"?`<span class="good">✔ All good</span>`:d.worst==="warn"?`<span class="warn">! Worth a look</span>`:`<span class="bad">✖ Needs attention</span>`} · ${esc(d.status[0].toUpperCase()+d.status.slice(1))} · MC ${esc(d.mc_version||"?")}</div>
+     <div class="dim" style="font-size:13px;margin-bottom:10px">${d.worst==="ok"?`<span class="good">✔ All good</span>`:d.worst==="warn"?`<span class="warn">! Worth a look</span>`:`<span class="bad">✖ Needs attention</span>`} · ${esc(d.status[0].toUpperCase()+d.status.slice(1))} · ${esc(d.game||"")}</div>
      <div class="row" style="margin-bottom:12px"><button data-open="${esc(d.id)}">Open server</button><button data-logs="${esc(d.id)}">Logs folder</button><button data-crash="${esc(d.id)}" data-file="${esc(d.crash||"")}" ${d.crash?"":"disabled"}>Crash report</button><button class="silver" data-ask="${esc(d.id)}">ASK CLAUDE</button></div>
      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px 30px">${d.checks.map(c=>`<div><div>${icon(c.level)} ${esc(c.title)}</div>${c.detail?`<div class="dim" style="font-size:13px;margin-left:18px;word-break:break-word">${esc(c.detail)}</div>`:""}</div>`).join("")}</div>
      ${d.errors.length?`<details style="margin-top:12px"><summary class="dim" style="cursor:pointer">Recent errors in the log (${d.errors.length})</summary><div class="out" style="max-height:300px;margin-top:8px">${d.errors.map(l=>`<div class="e">${esc(l)}</div>`).join("")}</div></details>`:""}
@@ -1065,12 +1066,12 @@ async function pageJava(){
   if(S.page!=="java")return;
   const [list,jobs]=await Promise.all([run(()=>api("javas")),run(()=>api("java-jobs"))]);if(!list||S.page!=="java")return;
   const fits=(need,j)=>need===8?j.major===8:j.major>=need;
-  const missing=[...new Set(S.state.servers.map(s=>needJava(s.mc_version)).filter(n=>n&&!list.some(j=>fits(n,j))).map(dlVer))];
+  const missing=[...new Set(S.state.servers.filter(s=>s.minecraft!==false).map(s=>needJava(s.mc_version)).filter(n=>n&&!list.some(j=>fits(n,j))).map(dlVer))];
   const job=v=>jobs.find(j=>j.version===v);
   const jobTxt=v=>{const j=job(v);return!j?"":j.state==="working"?`<span class="warn">Java ${v}: ${esc(j.msg)}</span>`:j.state==="error"?`<span class="bad">Java ${v} failed: ${esc(j.msg)}</span>`:`<span class="good">${esc(j.msg)}</span>`};
   $("#head").querySelector(".hrow").innerHTML=`<div><h1>Java</h1><div class="sub" style="max-width:520px">Every Minecraft version needs a specific Java. Server Smithy can download and set up the right one for each server.</div></div>
     <div class="hbtns"><button id="jre">Rescan</button><button class="silver" id="jall" ${missing.length?"":"disabled"}>↓ Download everything missing</button></div>`;
-  $("#body").innerHTML=`<div class="card"><span class="caps">Your servers</span>${S.state.servers.map(s=>{const need=needJava(s.mc_version);const ok=need&&list.some(j=>fits(need,j));
+  $("#body").innerHTML=`<div class="card"><span class="caps">Your Minecraft servers</span>${S.state.servers.filter(s=>s.minecraft!==false).map(s=>{const need=needJava(s.mc_version);const ok=need&&list.some(j=>fits(need,j));
      return`<div class="srow"><div class="av">${esc(s.name.trim()[0].toUpperCase())}</div><div class="l"><b>${esc(s.name)}</b><small>${need?`Minecraft ${esc(s.mc_version)} needs Java ${need}${need>8?"+":""}`:"Set the Minecraft version on the Launch & RAM tab"}</small>
        ${need?(ok?`<small class="good">✔ Installed</small>`:`<small class="bad">No suitable Java installed</small>`):""}<small>${need?jobTxt(dlVer(need)):""}</small></div>
        ${need&&!ok?`<button class="silver" data-dl="${dlVer(need)}">↓ Download Java ${dlVer(need)}</button>`:""}<button class="ghost" data-choose="${esc(s.id)}">Choose…</button></div>`}).join("")||`<div class="dim">No servers yet.</div>`}</div>
@@ -1096,7 +1097,7 @@ async function pageWeb(){
     <div style="display:flex;flex-direction:column;gap:8px"><label class="chk">${sw("re",on)} Turn on the web remote panel</label>
     <label class="chk">${sw("rl",s.remote_lan)} Allow phones and other computers to connect (not just this PC)</label>
     <label class="chk">${sw("ra",s.remote_admin)} Also allow app-level changes from the web: update the app, edit quick actions (they can run programs on this PC)</label></div>
-    <div class="row" style="margin-top:12px">Port: <input id="rp" type="number" value="${port}"> <span class="dim">default 8642 (don't use your Minecraft port)</span></div>
+    <div class="row" style="margin-top:12px">Port: <input id="rp" type="number" value="${port}"> <span class="dim">don't use one of your servers' ports</span></div>
     <div class="row" style="margin-top:10px">Password: <input id="rpw" type="password" placeholder="${s.remote_password_set?"(unchanged)":""}" style="width:200px"> Repeat: <input id="rpw2" type="password" style="width:200px"></div>
     <div class="help" style="margin-top:6px">${s.remote_password_set?"Leave blank to keep the current password.":"Pick a password of at least 8 characters."}</div></div>
    <div class="card"><span class="caps">Open it at</span>${on?urls.map(([n,u])=>`<div class="srow"><div class="l"><small>${esc(n)}</small><b style="font-family:var(--mono);font-weight:400">${esc(u)}</b></div><button class="small" data-copy="${esc(u)}">Copy</button></div>`).join(""):`<div class="dim">The panel is off.</div>`}</div>
@@ -1178,7 +1179,7 @@ function newServer(startTab){
   const home=S.state.home.replace(/[\\/]+$/,"")+(S.state.home.includes("\\")?"\\servers":"/servers");
   const NS={tab:startTab==="jar"?"jar":"type",pick:null,file:null};
   const tabs=[["type","Vanilla / Paper / Fabric / Forge"],["modrinth","Modrinth modpacks"],["curseforge","CurseForge modpacks"],["pack","Import a server pack"],["jar","Add server .jar"]];
-  modal(`<div class="tabs" style="margin:-6px 0 16px" id="ntabs">${tabs.map(([k,l])=>`<button class="tab mich" style="font-size:10.5px;letter-spacing:.02em;padding:9px 10px 10px" data-nt="${k}">${l.toUpperCase()}</button>`).join("")}</div>
+  modal(`<div class="help" style="margin-bottom:12px">This page makes Minecraft servers. Other games are made in the app on the PC.</div><div class="tabs" style="margin:-6px 0 16px" id="ntabs">${tabs.map(([k,l])=>`<button class="tab mich" style="font-size:10.5px;letter-spacing:.02em;padding:9px 10px 10px" data-nt="${k}">${l.toUpperCase()}</button>`).join("")}</div>
    <div id="npane" style="min-height:300px"></div>
    <div class="form" style="margin-top:16px;grid-template-columns:110px 1fr">
      <label>Server name:</label><div class="row"><input id="nn" style="flex:1;min-width:180px"><span>Save in:</span><input id="nsave" value="${esc(home)}" style="flex:1.4;min-width:220px"></div>
@@ -1258,7 +1259,7 @@ async function playDrawer(){
   if($("#play")){$("#play").remove();return}
   const d=document.createElement("div");d.id="play";d.className="playdrawer";d.innerHTML=`<div class="empty">Loading…</div>`;document.body.appendChild(d);
   const [info,st]=await Promise.all([run(()=>api(`s/${SID()}/play`)),run(()=>api("settings"))]);if(!info||!$("#play"))return;
-  const main=info.launchers.find(l=>l.id===info.main_launcher);const ov=st.overlay||{};
+  const main=(info.launchers||[]).find(l=>l.id===info.main_launcher);const ov=st.overlay||{};
   d.innerHTML=`<div class="row"><span class="mich" style="letter-spacing:.06em">PLAY</span><span class="spacer"></span><button class="ghost" id="pclose">✕</button></div>
    <div class="caps" style="margin-top:14px">Your launcher</div>
    ${main?`<div class="row" style="margin-top:6px"><b style="font-weight:500;flex:1">${esc(main.name)}</b><span class="${main.found?"good":"bad"}" style="font-size:12px">${main.found?"installed":"not found"}</span></div><button class="silver" id="popen" style="width:100%;margin-top:8px" ${main.found?"":"disabled"}>Open ${esc(main.name)}</button>`
@@ -1271,9 +1272,9 @@ async function playDrawer(){
    <button id="pjoin" style="width:100%;margin-top:16px">Copy join info (any launcher)</button>
    <div class="help" style="margin-top:4px">Copies everything a player needs - the pack, Minecraft and loader versions and the address - with steps. Paste it into a message to a friend.</div>
    <div class="caps" style="margin-top:18px">Overlay</div>
-   <div class="help" style="margin:4px 0 8px">A see-through panel over Minecraft with your servers' status, players and chat.</div>
+   <div class="help" style="margin:4px 0 8px">A see-through panel over your game with your servers' status, players and chat.</div>
    <label class="chk">${sw("oon",ov.enabled)} Show the overlay</label>
-   <select id="omode" style="width:100%;margin-top:8px"><option value="auto" ${ov.mode==="auto"?"selected":""}>Automatically while Minecraft is open</option><option value="show" ${ov.mode==="show"?"selected":""}>Always</option><option value="hide" ${ov.mode==="hide"?"selected":""}>Hidden</option></select>
+   <select id="omode" style="width:100%;margin-top:8px"><option value="auto" ${ov.mode==="auto"?"selected":""}>Automatically while a game is open</option><option value="show" ${ov.mode==="show"?"selected":""}>Always</option><option value="hide" ${ov.mode==="hide"?"selected":""}>Hidden</option></select>
    <div style="display:flex;flex-direction:column;gap:6px;margin-top:8px"><label class="chk">${sw("opl",ov.players!==false)} Players</label><label class="chk">${sw("och",ov.chat!==false)} Chat (last <input id="ocl" type="number" min="0" max="20" value="${ov.chat_lines??5}" style="width:58px"> lines)</label>
    <label class="chk">${sw("ost",ov.show_stopped)} Also list stopped servers</label><label class="chk">${sw("olk",ov.locked)} Lock position (otherwise drag it)</label></div>
    <div class="row" style="margin-top:8px">See-through: <input id="oop" type="range" min="30" max="100" value="${Math.round((ov.opacity??0.82)*100)}" style="flex:1"></div>

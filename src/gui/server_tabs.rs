@@ -1273,7 +1273,7 @@ pub fn parse_cfg(t: &str, path: &str) -> Vec<CfgRow> {
             't'
         };
         // Forge 1.12 files write the type in front: B:name=true
-        let k2 = key.split_once(':').filter(|(p, _)| p.len() == 1).map(|x| x.1.trim_matches('"').to_string()).unwrap_or(key);
+        let k2 = key.split_once(':').filter(|(p, _)| ext == "cfg" && p.len() == 1).map(|x| x.1.trim_matches('"').to_string()).unwrap_or(key);
         rows.push(CfgRow { line: i, at: (a, z), raw: v, sec: sec.iter().map(|s| s.1.clone()).collect::<Vec<_>>().join(" › "), key: k2, desc: com.join(" ").chars().take(400).collect(), kind });
         com.clear();
     }
@@ -1302,7 +1302,8 @@ mod tests {
         assert_eq!((r[1].kind, r[1].shown().as_str(), r[0].kind), ('s', "Bob # x", 'n'));
         let mut u = t.clone();
         set_cfg(&mut u, &r[0], "2");
-        set_cfg(&mut u, &parse_cfg(&u, "a.toml")[1], "Al");
+        let again = parse_cfg(&u, "a.toml");
+        set_cfg(&mut u, &again[1], "Al");
         assert_eq!(u, t.replace("1.5", "2").replace("Bob # x", "Al"));
         let j = "{\n  \"a\": {\n    \"b:c\": 5,\n    \"d\": \"x\"\n  },\n  \"e\": false\n}";
         let r = parse_cfg(j, "x.json");
