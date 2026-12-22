@@ -44,7 +44,7 @@ jobs:
         env:
           SMITHY_SHOTS: ${{ github.workspace }}\shots
           SMITHY_SCREENS: home,new,new:valheim,new:minecraft,s:Vikings:gset,s:Vikings:gmods,s:Berk:launch,settings
-          SMITHY_WAIT: 120
+          SMITHY_WAIT: 40
         run: |
           python tools/ci/sample_servers.py D:\sample
           $p = Start-Process target\release\server-smithy.exe -ArgumentList '--home','D:\sample' -PassThru
