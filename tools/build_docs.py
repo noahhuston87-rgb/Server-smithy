@@ -9,6 +9,7 @@ o = ['# The %d games' % len(idx), '',
      '- **Mods**: the Mods tab takes mods for this game.',
      '- **Account**: Steam only gives the server to an account that owns the game, so a window asks you to sign in.',
      '- **Tested**: "yes" means an automatic test installed it and it started on a clean Windows PC. "needs your key" means it installed, but needs a key, token or name from you before it starts. Blank means it has not been seen running yet.', '',
+     'Minecraft was tested up to its licence question, for Vanilla, Paper, Fabric, Forge and NeoForge 26.4.1. Mods were seen loading in Rust, Valheim, V Rising, Counter-Strike 2 and 7 Days to Die.', '',
      'No test had a player join. %d games are "yes" today.' % sum(1 for x in idx if x.get('ok')), '',
      '| # | Game | Kind | Mods | Account | Tested |', '|---|---|---|---|---|---|']
 for x in idx:
