@@ -1,14 +1,32 @@
 [package]
 name = "server-smithy"
-version = "3.1.1"
+version = "4.0.0"
 edition = "2021"
-description = "Server Smithy - Minecraft server manager (Rust edition)"
+description = "Server Smithy - run any game server on your own PC"
 
-# No external crates: the whole app is plain Rust std, so it builds offline.
 [dependencies]
+# The window: a native interface drawn by the app itself (no browser, no web view).
+eframe = { version = "0.38", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "links", "wgpu"] }
+fancy-regex = "0.16"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+rfd = "0.15"
+egui-phosphor = { version = "0.15", default-features = false, features = ["regular"] }
+
+[target.'cfg(windows)'.dependencies]
+tray-icon = { version = "0.21", default-features = false }
+
+[target.'cfg(not(windows))'.dependencies]
+eframe = { version = "0.38", default-features = false, features = ["x11", "glow"] }
+
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"
 
 [profile.release]
 opt-level = 3
-lto = true
+lto = "thin"
 codegen-units = 1
 strip = true
+
+[features]
+# Installs and starts real game servers from the command line (used on GitHub to check recipes).
+selftest = []

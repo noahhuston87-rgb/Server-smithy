@@ -1,4 +1,4 @@
-//! One Minecraft server: profile, process, console, log events, chat teleports.
+//! One game server: profile, process, console, log events, chat teleports.
 
 use crate::json::Json;
 use crate::props::Props;
@@ -76,6 +76,11 @@ pub struct Runtime {
     pub warned: Vec<i64>,
     /// Locked-in restart time and the settings it was planned from.
     pub restart_target: Option<(i64, String)>,
+    /// What an install is doing right now, and how far (0-1, or below 0 when unknown).
+    pub progress: Option<(String, f32)>,
+    /// Remote console of a non-Minecraft game.
+    rcon: Option<mpsc::Sender<String>>,
+    pub rcon_up: bool,
 }
 
 pub struct Server {
@@ -85,11 +90,15 @@ pub struct Server {
     pub rt: Mutex<Runtime>,
     /// players store: homes, deaths, back, last_seen, uuids
     pub store: Mutex<Json>,
+    /// Log patterns of a non-Minecraft game: ready, join, leave.
+    pats: Mutex<Pats>,
 }
+type Pats = [Option<Arc<fancy_regex::Regex>>; 3];
 
 pub fn default_profile(name: &str) -> Json {
     Json::obj()
         .with("name", name)
+        .with("game", "minecraft")
         .with("order", 100)
         .with("dir", "")
         .with("jar", "")
@@ -279,14 +288,43 @@ impl Server {
                 scheduled_restart: false,
                 warned: Vec::new(),
                 restart_target: None,
+                progress: None,
+                rcon: None,
+                rcon_up: false,
             }),
+            pats: Mutex::new(Default::default()),
             store: Mutex::new(store),
         });
-        if fresh {
+        if fresh && s.is_mc() {
             s.autodetect();
             s.save_profile();
         }
         s
+    }
+
+    // ------------------------------------------------------------ which game
+    pub fn game(&self) -> String {
+        let g = self.profile.lock().unwrap().str_or("game", "minecraft");
+        if g.is_empty() { "minecraft".into() } else { g }
+    }
+    pub fn is_mc(&self) -> bool {
+        self.game() == "minecraft"
+    }
+    pub fn game_name(&self) -> String {
+        crate::games::info(&self.game()).map(|g| g.str_or("name", "")).unwrap_or_else(|| "Unknown game".into())
+    }
+    /// Every port this server uses.
+    pub fn all_ports(&self) -> Vec<crate::games::Port> {
+        if self.is_mc() {
+            return vec![crate::games::Port { key: "server-port".into(), name: "Game Port".into(), proto: "both".into(), port: self.port(), follows: None }];
+        }
+        crate::games::ports(self)
+    }
+    pub fn set_progress(&self, m: &str, part: f32) {
+        self.rt.lock().unwrap().progress = Some((m.into(), part));
+    }
+    pub fn clear_progress(&self) {
+        self.rt.lock().unwrap().progress = None;
     }
 
     // ------------------------------------------------------------ profile
@@ -323,6 +361,9 @@ impl Server {
         Props::load(&self.props_path())
     }
     pub fn port(&self) -> i64 {
+        if !self.is_mc() {
+            return crate::games::main_port(self);
+        }
         self.props().get("server-port").and_then(|p| p.trim().parse().ok()).unwrap_or(25565)
     }
     pub fn world_name(&self) -> String {
@@ -343,6 +384,9 @@ impl Server {
 
     /// Fill in jar / version / loader from the folder contents.
     pub fn autodetect(&self) {
+        if !self.is_mc() {
+            return;
+        }
         let dir = self.dir();
         let det = crate::jars::detect_server(&dir);
         let mut p = self.profile.lock().unwrap();
@@ -394,7 +438,11 @@ impl Server {
     /// Send a console command. Returns false if the server isn't running.
     pub fn send(&self, cmd: &str) -> bool {
         let mut rt = self.rt.lock().unwrap();
-        let cmd = cmd.trim().trim_start_matches('/');
+        let cmd = cmd.trim();
+        if let Some(tx) = &rt.rcon {
+            return tx.send(cmd.to_string()).is_ok();
+        }
+        let cmd = if self.is_mc() { cmd.trim_start_matches('/') } else { cmd };
         if let Some(stdin) = rt.stdin.as_mut() {
             let ok = stdin.write_all(format!("{}\n", cmd).as_bytes()).is_ok() && stdin.flush().is_ok();
             ok
@@ -418,6 +466,17 @@ impl Server {
         r
     }
 
+    /// Chat message to everyone, if this game can.
+    pub fn broadcast(&self, msg: &str) {
+        if let Some(c) = if self.is_mc() { Some(format!("say {}", msg)) } else { crate::games::say_command(&self.game(), msg) } {
+            self.send(&c);
+        }
+    }
+    /// Can we see who joins and leaves?
+    pub fn tracks_players(&self) -> bool {
+        self.is_mc() || crate::games::of(self).map(|g| !g.str_or("join", "").is_empty()).unwrap_or(false)
+    }
+
     pub fn tell(&self, player: &str, msg: &str, color: &str) {
         let mut text = String::new();
         crate::json::escape(&format!("[Smithy] {}", msg), &mut text);
@@ -426,6 +485,10 @@ impl Server {
 
     // ------------------------------------------------------------ start/stop
     pub fn build_command(&self) -> Result<(Command, String), String> {
+        if !self.is_mc() {
+            let g = crate::games::of(self).ok_or("Server Smithy doesn't know this game anymore.")?;
+            return crate::games::command(self, &g);
+        }
         let p = self.p();
         let dir = self.dir();
         if !dir.is_dir() {
@@ -508,6 +571,9 @@ impl Server {
                 return Err("A backup restore/backup is in progress".into());
             }
         }
+        if !self.is_mc() {
+            return self.start_game();
+        }
         let dir = self.dir();
         // Accept the EULA marker only if the user already did; otherwise tell them.
         let eula = util::read_string(&dir.join("eula.txt")).unwrap_or_default();
@@ -519,12 +585,32 @@ impl Server {
             self.note(&e);
             return Err(e);
         }
+        self.launch()
+    }
+
+    /// Checks and per-start jobs for games other than Minecraft, then launch.
+    fn start_game(self: &Arc<Self>) -> Result<(), String> {
+        let app = crate::doctor::app().ok_or("not ready")?;
+        if let Err(e) = crate::doctor::preflight_game(self) {
+            self.note(&e);
+            return Err(e);
+        }
+        if !crate::games::installed(self) || self.p().bool_or("update_on_start", false) && !self.profile.lock().unwrap().bool_or("skip_update_once", false) {
+            self.profile.lock().unwrap().set("skip_update_once", true);
+            return crate::games::install(app, self, true);
+        }
+        self.profile.lock().unwrap().remove("skip_update_once");
+        crate::games::before_start(app, self).inspect_err(|e| self.note(e))?;
+        self.launch()
+    }
+
+    fn launch(self: &Arc<Self>) -> Result<(), String> {
         let (mut cmd, shown) = self.build_command()?;
         cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
         hide_window(&mut cmd);
         self.note(&format!("Starting: {}", shown));
         let mut child = cmd.spawn().map_err(|e| {
-            let m = format!("Could not start Java ({}). Check the Java path on the Launch tab.", e);
+            let m = if self.is_mc() { format!("Could not start Java ({}). Check the Java path on the Launch tab.", e) } else { format!("Could not start the server ({}).", e) };
             self.note(&m);
             m
         })?;
@@ -545,6 +631,11 @@ impl Server {
             rt.stop_requested = false;
             rt.online.clear();
             rt.tpa.clear();
+            rt.rcon = None;
+            rt.rcon_up = false;
+        }
+        if !self.is_mc() {
+            self.watch_game();
         }
         if self.p().bool_or("low_priority", false) {
             std::thread::spawn(move || {
@@ -607,6 +698,8 @@ impl Server {
             let mut rt = self.rt.lock().unwrap();
             rt.stdin = None;
             rt.child = None;
+            rt.rcon = None;
+            rt.rcon_up = false;
             rt.last_exit = code;
             rt.pid = 0;
             rt.mem_mb = 0;
@@ -617,6 +710,7 @@ impl Server {
             rt.scheduled_restart = false;
             rt.warned.clear();
             rt.restart_target = None;
+            // Ctrl+C ends many games with a non-zero code: only unasked-for exits are crashes.
             let crashed = !requested && code != Some(0);
             rt.status = if crashed { Status::Crashed } else { Status::Stopped };
             rt.online.clear();
@@ -628,6 +722,9 @@ impl Server {
             (requested, restart, scheduled, crashed, rt.crash_times.len() <= crash_max)
         };
         self.note(&format!("Server stopped (exit code {}).", code.map(|c| c.to_string()).unwrap_or("?".into())));
+        if let (true, Some(m)) = (crashed && !self.is_mc(), code.and_then(crate::doctor::exit_meaning)) {
+            self.note(m);
+        }
         let sleep_now = {
             let mut rt = self.rt.lock().unwrap();
             let s = rt.sleep_requested;
@@ -677,7 +774,7 @@ impl Server {
                     }
                 }
             });
-        } else if crashed && crate::doctor::fix_crash(self, started_at) {
+        } else if crashed && self.is_mc() && crate::doctor::fix_crash(self, started_at) {
             self.note("[Self-check] Fixed the cause of the crash - starting again.");
             std::thread::spawn(move || {
                 std::thread::sleep(Duration::from_secs(3));
@@ -811,7 +908,7 @@ impl Server {
                 .str_or("warn_msg", "Server restarting in {time}!")
                 .replace("{time}", &time_words(left))
                 .replace("{down}", &r.i64_or("downtime_min", 0).to_string());
-            self.send(&format!("say {}", msg));
+            self.broadcast(&msg);
         }
     }
 
@@ -827,11 +924,38 @@ impl Server {
             rt.stop_requested = true;
             rt.status = Status::Stopping;
         }
-        self.send("stop");
         let me = self.clone();
         std::thread::spawn(move || {
             let secs = me.p().i64_or("stop_timeout", 90).max(10);
-            for _ in 0..secs * 4 {
+            let pid = me.rt.lock().unwrap().pid;
+            let mut polite = false; // closed with Ctrl+C
+            if me.is_mc() {
+                me.send("stop");
+            } else {
+                let g = crate::games::of(&me);
+                let (how, text) = g.map(|g| (g.str_or("exit", "close"), g.str_or("exits", "stop"))).unwrap_or(("close".into(), String::new()));
+                let up = { let rt = me.rt.lock().unwrap(); rt.rcon.is_none() || rt.rcon_up };
+                match how.as_str() {
+                    "text" if up => {
+                        me.send(&text);
+                    }
+                    "kill" => {
+                        me.kill();
+                        return;
+                    }
+                    _ => {
+                        polite = true;
+                        crate::sys::ask_to_close(pid);
+                    }
+                }
+            }
+            for i in 0..secs * 4 {
+                if !me.is_mc() && i == 80 && !polite {
+                    crate::sys::ask_to_close(pid);
+                }
+                if !me.is_mc() && i == 160 {
+                    crate::sys::close_windows(pid);
+                }
                 std::thread::sleep(Duration::from_millis(250));
                 if !me.is_running() {
                     return;
@@ -848,18 +972,159 @@ impl Server {
     }
 
     pub fn kill(&self) {
-        let child = {
+        let (child, pid) = {
             let mut rt = self.rt.lock().unwrap();
             rt.stop_requested = true;
-            rt.child.clone()
+            (rt.child.clone(), rt.pid)
         };
+        if !self.is_mc() {
+            crate::sys::kill_tree(pid);
+        }
         if let Some(c) = child {
             let _ = c.lock().unwrap().kill();
         }
     }
 
+    // ------------------------------------------------------------ other games
+    /// Follow a game server: its remote console, its log file, and whether it's up.
+    fn watch_game(self: &Arc<Self>) {
+        let Some(g) = crate::games::of(self) else { return };
+        *self.pats.lock().unwrap() = ["ready", "join", "leave"].map(|k| crate::games::regex(&g.str_or(k, "")));
+        if let Some(t) = crate::games::rcon_target(self, &g) {
+            let (tx, rx) = mpsc::channel();
+            self.rt.lock().unwrap().rcon = Some(tx);
+            let me = Arc::downgrade(self);
+            crate::rcon::run(self.clone(), t, rx, move || {
+                if let Some(me) = me.upgrade() {
+                    me.rt.lock().unwrap().rcon_up = true;
+                    me.game_ready();
+                }
+            });
+        }
+        let started = self.rt.lock().unwrap().started_at;
+        let tail = g.str_or("tail", "");
+        if !tail.is_empty() {
+            let me = self.clone();
+            let pat = crate::games::expand(self, &g, &tail);
+            std::thread::spawn(move || me.follow_log(pat, started));
+        }
+        // No "ready" line, or a changed one: it's up once its port is open, or after a while.
+        let me = self.clone();
+        let has_ready = !g.str_or("ready", "").is_empty();
+        let now = g.str_or("rmode", "") == "Immediate";
+        std::thread::spawn(move || {
+            let mut n = 0;
+            loop {
+                std::thread::sleep(Duration::from_secs(if now { 2 } else { 5 }));
+                n += 1;
+                let st = { let rt = me.rt.lock().unwrap(); if rt.started_at != started { return } rt.status };
+                if st != Status::Starting {
+                    return;
+                }
+                let open = || { let l = crate::sys::listening(); let p = me.port(); l.iter().any(|x| x.1 == p) };
+                if now || n * 5 > 600 || (!has_ready || n * 5 > 90) && open() {
+                    me.game_ready();
+                    return;
+                }
+            }
+        });
+    }
+
+    fn game_ready(&self) {
+        let mut rt = self.rt.lock().unwrap();
+        if rt.status != Status::Starting {
+            return;
+        }
+        rt.status = Status::Running;
+        rt.warned.clear();
+        rt.restart_target = None;
+        let t = util::now_secs() - rt.started_at;
+        drop(rt);
+        self.note(&format!("The server is up (took {}).", time_words(t)));
+    }
+
+    /// Show a log file in the console as it grows. The last path part may hold one *.
+    fn follow_log(self: Arc<Self>, pat: String, started: i64) {
+        use std::io::{Read, Seek, SeekFrom};
+        let pat = PathBuf::from(expand_env(&pat));
+        let (dir, name) = (pat.parent().map(|p| p.to_path_buf()).unwrap_or_default(), pat.file_name().unwrap_or_default().to_string_lossy().into_owned());
+        let (a, b) = name.split_once('*').map(|(a, b)| (a.to_string(), Some(b.to_string()))).unwrap_or((name.clone(), None));
+        let mut cur: Option<(PathBuf, u64)> = None;
+        let mut rest: Vec<u8> = vec![];
+        loop {
+            std::thread::sleep(Duration::from_millis(700));
+            if !self.is_running() || self.rt.lock().unwrap().started_at != started {
+                return;
+            }
+            let newest = std::fs::read_dir(&dir).ok().and_then(|rd| {
+                rd.flatten()
+                    .filter(|e| { let n = e.file_name().to_string_lossy().into_owned(); match &b { Some(b) => n.starts_with(&a) && n.ends_with(b.as_str()), None => n == a } })
+                    .map(|e| (util::mtime_secs(&e.path()), e.path()))
+                    .filter(|x| x.0 >= started - 2)
+                    .max()
+            });
+            let Some((_, p)) = newest else { continue };
+            if cur.as_ref().map(|c| c.0 != p).unwrap_or(true) {
+                cur = Some((p.clone(), 0));
+                rest.clear();
+            }
+            let c = cur.as_mut().unwrap();
+            let Ok(mut f) = std::fs::File::open(&p) else { continue };
+            let len = f.metadata().map(|m| m.len()).unwrap_or(0);
+            if len < c.1 {
+                c.1 = 0;
+            }
+            if len == c.1 || f.seek(SeekFrom::Start(c.1)).is_err() {
+                continue;
+            }
+            let mut buf = vec![];
+            let n = f.take(4 << 20).read_to_end(&mut buf).unwrap_or(0);
+            c.1 += n as u64;
+            rest.extend(buf);
+            while let Some(i) = rest.iter().position(|x| *x == b'\n') {
+                let l: Vec<u8> = rest.drain(..=i).collect();
+                let l = strip_ansi(String::from_utf8_lossy(&l).trim_end());
+                if !l.is_empty() {
+                    self.on_line(l);
+                }
+            }
+        }
+    }
+
+    fn on_game_line(self: &Arc<Self>, line: String) {
+        let pats = self.pats.lock().unwrap().clone();
+        let hit = |i: usize| -> Option<Option<String>> {
+            let c = pats[i].as_ref()?.captures(&line).ok()??;
+            Some(c.name("username").or(c.name("userid")).map(|m| m.as_str().trim().to_string()).filter(|x| !x.is_empty()))
+        };
+        if hit(0).is_some() {
+            self.game_ready();
+        }
+        if let Some(Some(n)) = hit(1) {
+            let mut rt = self.rt.lock().unwrap();
+            rt.online.insert(n.clone(), util::now_secs());
+            rt.players_since_backup = true;
+            drop(rt);
+            self.seen(&n);
+        } else if let Some(n) = hit(2) {
+            let mut rt = self.rt.lock().unwrap();
+            match n {
+                Some(n) => {
+                    rt.online.remove(&n);
+                }
+                // some games only log an id we can't match: with one player it's them
+                None if rt.online.len() == 1 => rt.online.clear(),
+                None => {}
+            }
+        }
+        self.push_line(line);
+    }
+
     // ------------------------------------------------------------ log events
-    fn on_line(self: &Arc<Self>, line: String) {
+    pub fn on_line(self: &Arc<Self>, line: String) {
+        if !self.is_mc() {
+            return self.on_game_line(line);
+        }
         let msg = log_message(&line).to_string();
         // waiters first
         {
@@ -1268,6 +1533,18 @@ impl Server {
             _ => {}
         }
     }
+}
+
+/// %NAME% -> its value
+fn expand_env(p: &str) -> String {
+    let mut out = String::new();
+    for (i, x) in p.split('%').enumerate() {
+        match (i % 2, std::env::var(x)) {
+            (1, Ok(v)) => out.push_str(&v),
+            _ => out.push_str(x),
+        }
+    }
+    out
 }
 
 /// 900 -> "15 minutes", 60 -> "1 minute", 30 -> "30 seconds"

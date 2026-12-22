@@ -119,50 +119,6 @@ pub fn addresses() -> Vec<Json> {
     out
 }
 
-// ---------------------------------------------------------------- tray icon
-const TRAY_ICO: &[u8] = include_bytes!("../assets/anvil.ico");
-
-/// A tray icon (via a small hidden PowerShell helper) with Open / Stop all & exit.
-pub fn start_tray(app: &App, port: u16) {
-    if !cfg!(windows) {
-        return;
-    }
-    let ico = app.home.join(".tray.ico");
-    let _ = std::fs::write(&ico, TRAY_ICO);
-    let exe = std::env::current_exe().map(|e| e.to_string_lossy().into_owned()).unwrap_or_default().replace('\'', "''");
-    let ico_s = ico.to_string_lossy().replace('\'', "''");
-    let script = format!(
-        r#"Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-$exe = '{exe}'
-$ni = New-Object System.Windows.Forms.NotifyIcon
-$ni.Icon = New-Object System.Drawing.Icon('{ico}')
-$ni.Text = 'Server Smithy'
-$menu = New-Object System.Windows.Forms.ContextMenuStrip
-$o = $menu.Items.Add('Open Server Smithy'); $o.add_Click({{ Start-Process -FilePath $exe }})
-$q = $menu.Items.Add('Stop all servers and exit'); $q.add_Click({{ Start-Process -FilePath $exe -ArgumentList '--quit' -WindowStyle Hidden; $ni.Visible = $false; [System.Windows.Forms.Application]::Exit() }})
-$ni.ContextMenuStrip = $menu
-$ni.add_MouseDoubleClick({{ Start-Process -FilePath $exe }})
-$ni.Visible = $true
-$t = New-Object System.Windows.Forms.Timer
-$t.Interval = 5000
-$t.add_Tick({{ try {{ Invoke-WebRequest -UseBasicParsing -TimeoutSec 3 'http://127.0.0.1:{port}/api/ping' | Out-Null }} catch {{ $ni.Visible = $false; [System.Windows.Forms.Application]::Exit() }} }})
-$t.Start()
-[System.Windows.Forms.Application]::Run()
-"#,
-        exe = exe,
-        ico = ico_s,
-        port = port
-    );
-    let ps1 = app.home.join(".tray.ps1");
-    if std::fs::write(&ps1, script).is_err() {
-        return;
-    }
-    let mut c = Command::new("powershell");
-    c.args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-STA", "-File"]).arg(&ps1);
-    hide_window(&mut c);
-    let _ = c.spawn();
-}
-
 // ---------------------------------------------------------------- self-update
 /// Accept a new Server Smithy .exe (or a .zip containing one), then swap it in and restart.
 pub fn update_app(app: &Arc<App>, name: &str, data: &[u8]) -> Result<String, String> {
@@ -283,12 +239,13 @@ pub fn update_from_github(app: &Arc<App>) -> Result<String, String> {
 
 // ---------------------------------------------------------------- delete a server
 /// Send a whole folder to the Windows Recycle Bin (so it can be restored).
-fn recycle(path: &std::path::Path) -> Result<(), String> {
+pub fn recycle(path: &std::path::Path) -> Result<(), String> {
     #[cfg(windows)]
     {
         let p = path.display().to_string().replace('\'', "''");
         let script = format!(
-            "Add-Type -AssemblyName Microsoft.VisualBasic; [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory('{}','OnlyErrorDialogs','SendToRecycleBin')",
+            "Add-Type -AssemblyName Microsoft.VisualBasic; [Microsoft.VisualBasic.FileIO.FileSystem]::{}('{}','OnlyErrorDialogs','SendToRecycleBin')",
+            if path.is_dir() { "DeleteDirectory" } else { "DeleteFile" },
             p
         );
         let mut c = std::process::Command::new("powershell");

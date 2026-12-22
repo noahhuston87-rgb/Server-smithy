@@ -8,6 +8,10 @@ mod catalog;
 mod deflate;
 mod doctor;
 mod extras;
+mod gameconf;
+mod gamemods;
+mod games;
+mod gui;
 mod jars;
 mod json;
 mod launchers;
@@ -15,7 +19,10 @@ mod nbt;
 mod newsrv;
 mod players;
 mod props;
+mod rcon;
 mod registry;
+#[cfg(feature = "selftest")]
+mod selftest;
 mod server;
 mod sleep;
 mod sys;
@@ -25,7 +32,6 @@ mod zip;
 
 use app::App;
 use std::net::TcpListener;
-use std::process::Command;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -56,56 +62,23 @@ pub fn shutdown(app: &Arc<App>) {
     std::process::exit(0);
 }
 
-fn browser_candidates() -> Vec<String> {
-    let mut v = vec![];
-    for var in ["ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA"] {
-        if let Ok(p) = std::env::var(var) {
-            v.push(format!("{}\\Microsoft\\Edge\\Application\\msedge.exe", p));
-            v.push(format!("{}\\Google\\Chrome\\Application\\chrome.exe", p));
-            v.push(format!("{}\\BraveSoftware\\Brave-Browser\\Application\\brave.exe", p));
-        }
+/// Ask a running copy to show its window. False when whatever is on the port isn't us.
+fn show_running(port: u16, tok: &str) -> bool {
+    use std::io::{Read, Write};
+    let ask = |req: String| -> Option<String> {
+        let mut s = std::net::TcpStream::connect(("127.0.0.1", port)).ok()?;
+        let _ = s.set_read_timeout(Some(Duration::from_secs(4)));
+        s.write_all(req.as_bytes()).ok()?;
+        let mut t = String::new();
+        let _ = s.read_to_string(&mut t);
+        Some(t)
+    };
+    let head = format!("Host: 127.0.0.1:{}\r\nCookie: smithy={}\r\nConnection: close\r\n", port, tok);
+    if !ask(format!("GET /api/ping HTTP/1.1\r\n{}\r\n", head)).map(|t| t.contains("server-smithy")).unwrap_or(false) {
+        return false;
     }
-    for p in ["/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/microsoft-edge"] {
-        v.push(p.into());
-    }
-    v.into_iter().filter(|p| std::path::Path::new(p).exists()).collect()
-}
-
-/// Open the app in its own window (Edge/Chrome "app" mode). Returns the window
-/// process if we could start one we can watch.
-fn open_window(home: &std::path::Path, url: &str) -> Option<std::process::Child> {
-    let profile = home.join(".window");
-    // One-time: forget the window's saved icons so the new logo shows.
-    let mark = home.join(".icon-reset-3");
-    if !mark.exists() {
-        for f in ["Favicons", "Favicons-journal"] {
-            let _ = std::fs::remove_file(profile.join("Default").join(f));
-        }
-        let _ = std::fs::remove_dir_all(profile.join("Default").join("Web Applications"));
-        let _ = std::fs::write(&mark, "done");
-    }
-    for b in browser_candidates() {
-        let mut c = Command::new(&b);
-        c.arg(format!("--app={}", url))
-            .arg(format!("--user-data-dir={}", profile.display()))
-            .arg("--window-size=1320,860")
-            .arg("--no-first-run")
-            .arg("--no-default-browser-check")
-            .arg("--disable-features=Translate");
-        if let Ok(ch) = c.spawn() {
-            return Some(ch);
-        }
-    }
-    // Fallback: default browser.
-    #[cfg(windows)]
-    {
-        let _ = Command::new("cmd").args(["/c", "start", "", url]).spawn();
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = Command::new("xdg-open").arg(url).spawn();
-    }
-    None
+    let _ = ask(format!("POST /api/show HTTP/1.1\r\n{}Content-Length: 2\r\n\r\n{{}}", head));
+    true
 }
 
 /// Returns 0 when no copy is running (anymore), 1 if it didn't stop in time.
@@ -137,14 +110,21 @@ fn quit_running(home: &std::path::Path, port: u16) -> i32 {
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    let no_window = args.iter().any(|a| a == "--no-window" || a == "--headless");
-    let home = args
-        .iter()
-        .position(|a| a == "--home")
-        .and_then(|i| args.get(i + 1))
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(app::default_home);
+    // Started by ourselves to press Ctrl+C in a game server's console (needs its own process).
+    if let Some(pid) = args.iter().position(|a| a == "--ctrl-c").and_then(|i| args.get(i + 1)).and_then(|p| p.parse().ok()) {
+        std::process::exit(sys::send_ctrl_c(pid));
+    }
+    let hidden = args.iter().any(|a| a == "--no-window");
+    let headless = args.iter().any(|a| a == "--headless");
+    let after = |k: &str| args.iter().position(|a| a == k).and_then(|i| args.get(i + 1)).cloned();
+    let home = after("--home").map(std::path::PathBuf::from).unwrap_or_else(app::default_home);
     let _ = std::fs::create_dir_all(&home);
+    let token = || util::read_string(&home.join(".smithy-session")).unwrap_or_default().trim().to_string();
+
+    if let Some(p) = after("--overlay") {
+        gui::run_overlay(p.parse().unwrap_or(8765), token());
+        return;
+    }
 
     let port: u16 = util::read_string(&home.join("smithy-rs.json"))
         .and_then(|t| json::Json::parse(&t).ok())
@@ -156,20 +136,21 @@ fn main() {
         std::process::exit(quit_running(&home, port));
     }
 
-    // Single instance: if the app is already running, just open its window.
+    // Single instance: if the app is already running, just bring its window up.
+    // Another program on that port only means the channel moves to a free one.
     let listener = match TcpListener::bind(("127.0.0.1", port)) {
         Ok(l) => l,
         Err(_) => {
-            if let Some(tok) = util::read_string(&home.join(".smithy-session")) {
-                if !no_window {
-                    open_window(&home, &format!("http://127.0.0.1:{}/?k={}", port, tok.trim()));
-                }
+            if show_running(port, &token()) {
                 return;
             }
-            eprintln!("Port {} is in use by another program. Change app_port in smithy-rs.json.", port);
-            std::process::exit(1);
+            match TcpListener::bind(("127.0.0.1", 0)) {
+                Ok(l) => l,
+                Err(_) => std::process::exit(1),
+            }
         }
     };
+    let port = listener.local_addr().map(|a| a.port()).unwrap_or(port);
 
     let app = App::load(home.clone());
     doctor::init(&app);
@@ -178,11 +159,14 @@ fn main() {
     web::serve(app.clone(), listener, false);
 
     web::apply_remote(&app);
-    if app.setting("keep_running").as_bool().unwrap_or(true) {
-        appops::start_tray(&app, port);
-    }
     if app.setting("overlay").bool_or("enabled", false) {
         let _ = launchers::start_overlay(&app, port);
+    }
+    web::CONTROL_PORT.store(port, std::sync::atomic::Ordering::Relaxed);
+
+    #[cfg(feature = "selftest")]
+    if let Some(l) = after("--selftest") {
+        std::process::exit(selftest::run(&app, &l));
     }
 
     backups::scheduler(app.clone());
@@ -197,38 +181,17 @@ fn main() {
         }
     }
 
-    let url = format!("http://127.0.0.1:{}/?k={}", port, app.local_token);
-    println!("Server Smithy {} running at {}", app::VERSION, url);
-    if no_window {
-        loop {
-            std::thread::sleep(Duration::from_secs(3600));
+    if !headless {
+        gui::run(app.clone(), hidden);
+        if app.quit.load(std::sync::atomic::Ordering::Relaxed) || !app.list().iter().any(|s| s.is_running()) {
+            let _ = std::fs::remove_file(session_file(&app));
+            return;
         }
+        // The window went away on its own while servers run: stop them properly.
+        shutdown(&app);
     }
-    let win = open_window(&home, &url);
-    match win {
-        Some(mut ch) => {
-            // Watch the window. When it closes: quit if nothing is running,
-            // otherwise keep servers going (open Server Smithy again to get the window back).
-            loop {
-                std::thread::sleep(Duration::from_millis(1000));
-                if let Ok(Some(_)) = ch.try_wait() {
-                    break;
-                }
-            }
-            // "Keep running in the tray when closed" off: closing the window stops everything.
-            if !app.setting("keep_running").as_bool().unwrap_or(true) {
-                std::thread::sleep(Duration::from_secs(3));
-                let idle_ui = util::now_secs() - web::LAST_UI.load(std::sync::atomic::Ordering::Relaxed) > 5;
-                if idle_ui {
-                    shutdown(&app);
-                }
-            }
-            loop {
-                std::thread::sleep(Duration::from_secs(3600));
-            }
-        }
-        None => loop {
-            std::thread::sleep(Duration::from_secs(3600));
-        },
+    println!("Server Smithy {} running without a window", app::VERSION);
+    loop {
+        std::thread::sleep(Duration::from_secs(3600));
     }
 }

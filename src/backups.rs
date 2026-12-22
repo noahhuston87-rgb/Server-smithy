@@ -117,7 +117,7 @@ pub fn create(server: &Arc<Server>, kind: &str, extras: bool) -> Result<String, 
             return Err("A backup is already running".into());
         }
         rt.backup_running = true;
-        rt.backup_progress = "Saving the world...".into();
+        rt.backup_progress = "Saving...".into();
     }
     let r = create_inner(server, kind, extras);
     {
@@ -132,6 +132,9 @@ pub fn create(server: &Arc<Server>, kind: &str, extras: bool) -> Result<String, 
 }
 
 fn create_inner(server: &Arc<Server>, kind: &str, extras: bool) -> Result<String, String> {
+    if !server.is_mc() {
+        return create_game(server, kind);
+    }
     let dir = server.dir();
     let worlds = world_dirs(server);
     if worlds.is_empty() {
@@ -204,9 +207,95 @@ fn create_inner(server: &Arc<Server>, kind: &str, extras: bool) -> Result<String
     }
 }
 
+/// Other games: everything the game and the user added or changed since the install
+/// (saves, settings, mods) - never the game's own files.
+fn create_game(server: &Arc<Server>, kind: &str) -> Result<String, String> {
+    let dir = server.dir();
+    let files = crate::games::changed_files(server);
+    if files.is_empty() {
+        return Err("Nothing to back up yet (start the server once first).".into());
+    }
+    if server.status() == Status::Running {
+        if let Some(c) = crate::games::save_command(&server.game()) {
+            server.send(c);
+            std::thread::sleep(Duration::from_secs(5));
+        }
+    }
+    let bd = server.backups_dir();
+    std::fs::create_dir_all(&bd).map_err(|e| e.to_string())?;
+    let name = format!("{} {}.zip", util::stamp(util::now_secs()), kind);
+    let tmp = bd.join(format!(".{}.partial", name));
+    let res = (|| -> Result<(u64, usize), String> {
+        let mut z = ZipWriter::create(&tmp)?;
+        let mut skipped = 0;
+        for (i, rel) in files.iter().enumerate() {
+            if i % 25 == 0 {
+                server.rt.lock().unwrap().backup_progress = format!("Backing up {} of {} files", i, files.len());
+            }
+            if let Err(e) = z.add_file(rel, &dir.join(rel)) {
+                skipped += 1;
+                if skipped <= 5 {
+                    server.note(&format!("Backup skipped {}: {}", rel, e));
+                }
+            }
+        }
+        if skipped == files.len() {
+            return Err("none of the files could be read".into());
+        }
+        Ok((z.finish()?, skipped))
+    })();
+    match res {
+        Ok((size, skipped)) => {
+            std::fs::rename(&tmp, bd.join(&name)).map_err(|e| e.to_string())?;
+            server.note(&format!("Backup saved: {} ({}, {} files{})", name, util::human_size(size), files.len() - skipped, if skipped > 0 { format!("; {} were locked by the game - stop the server for a complete backup", skipped) } else { String::new() }));
+            Ok(name)
+        }
+        Err(e) => {
+            let _ = std::fs::remove_file(&tmp);
+            Err(e)
+        }
+    }
+}
+
+fn restore_game(server: &Arc<Server>, file: &str) -> Result<String, String> {
+    let p = safe_backup(server, file)?;
+    let mut z = ZipReader::open(&p)?;
+    let old = crate::games::changed_files(server);
+    if !old.is_empty() {
+        server.note("Making a pre-restore backup of what's there now first...");
+        create(server, "pre-restore", true)?;
+    }
+    server.rt.lock().unwrap().backup_running = true;
+    let dir = server.dir();
+    let r = (|| -> Result<usize, String> {
+        let entries: Vec<_> = z.entries.iter().filter(|e| !e.name.ends_with('/') && !e.name.split('/').any(|x| x == "..") && !e.name.starts_with('/') && !e.name.contains(':')).cloned().collect();
+        for f in &old {
+            let _ = std::fs::remove_file(dir.join(f));
+        }
+        for (i, e) in entries.iter().enumerate() {
+            if i % 25 == 0 {
+                server.rt.lock().unwrap().backup_progress = format!("Restoring {} of {} files", i, entries.len());
+            }
+            z.extract_to(e, &dir.join(&e.name))?;
+        }
+        Ok(entries.len())
+    })();
+    {
+        let mut rt = server.rt.lock().unwrap();
+        rt.backup_running = false;
+        rt.backup_progress.clear();
+    }
+    let msg = format!("Restored {} files from {}", r?, file);
+    server.note(&msg);
+    Ok(msg)
+}
+
 pub fn restore(server: &Arc<Server>, file: &str, with_settings: bool) -> Result<String, String> {
     if server.is_running() {
         return Err("Stop the server before restoring a backup.".into());
+    }
+    if !server.is_mc() {
+        return restore_game(server, file);
     }
     let p = safe_backup(server, file)?;
     let mut z = ZipReader::open(&p)?;
@@ -335,7 +424,7 @@ pub fn scheduler(app: Arc<App>) {
                 {
                     let mut rt = s.rt.lock().unwrap();
                     rt.last_auto_backup = util::now_secs();
-                    if b.bool_or("skip_idle", true) && !had_players {
+                    if b.bool_or("skip_idle", true) && !had_players && s.tracks_players() {
                         drop(rt);
                         s.note("Auto backup skipped: nobody has played since the last one.");
                         continue;
@@ -347,12 +436,12 @@ pub fn scheduler(app: Arc<App>) {
                 let extras = b.bool_or("extras", true);
                 std::thread::spawn(move || {
                     if announce {
-                        s2.send("say Backing up the world...");
+                        s2.broadcast("Backing up the world...");
                     }
                     match create(&s2, "auto", extras) {
                         Ok(_) => {
                             if announce {
-                                s2.send("say Backup complete.");
+                                s2.broadcast("Backup complete.");
                             }
                         }
                         Err(e) => s2.note(&format!("Auto backup failed: {}", e)),

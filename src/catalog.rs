@@ -103,7 +103,18 @@ pub fn gamerules_json(minor: u32) -> Json {
         GAMERULES
             .iter()
             .filter(|g| minor >= g.3)
-            .map(|(n, t, d, _)| Json::obj().with("name", *n).with("type", *t).with("desc", *d))
+            .map(|(n, t, d, _)| {
+                let def = match *n {
+                    "randomTickSpeed" => "3",
+                    "spawnRadius" => "10",
+                    "maxEntityCramming" => "24",
+                    "playersSleepingPercentage" => "100",
+                    "maxCommandChainLength" => "65536",
+                    "keepInventory" | "doImmediateRespawn" | "reducedDebugInfo" | "disableElytraMovementCheck" | "universalAnger" => "false",
+                    _ => "true",
+                };
+                Json::obj().with("name", *n).with("type", *t).with("desc", *d).with("default", def)
+            })
             .collect(),
     )
 }
@@ -159,6 +170,30 @@ pub const SETTINGS: &[(&str, &str, &str, &str)] = &[
     ("require-resource-pack", "Resource pack", "bool", "Kick players who decline it"),
 ];
 
+/// What Minecraft uses when server.properties doesn't say.
+pub fn setting_default(k: &str) -> &'static str {
+    match k {
+        "online-mode" | "enable-status" | "pvp" | "allow-nether" | "spawn-monsters" | "spawn-animals" | "spawn-npcs" | "generate-structures" | "sync-chunk-writes" | "broadcast-console-to-ops" | "broadcast-rcon-to-ops" => "true",
+        "gamemode" => "survival",
+        "difficulty" => "easy",
+        "max-players" => "20",
+        "server-port" => "25565",
+        "spawn-protection" => "16",
+        "view-distance" | "simulation-distance" => "10",
+        "player-idle-timeout" | "rate-limit" => "0",
+        "level-name" => "world",
+        "max-world-size" => "29999984",
+        "max-tick-time" => "60000",
+        "network-compression-threshold" => "256",
+        "entity-broadcast-range-percentage" => "100",
+        "op-permission-level" => "4",
+        "function-permission-level" => "2",
+        "rcon.port" => "25575",
+        "white-list" | "enforce-whitelist" | "hide-online-players" | "force-gamemode" | "hardcore" | "allow-flight" | "enable-command-block" | "prevent-proxy-connections" | "enable-query" | "enable-rcon" | "require-resource-pack" => "false",
+        _ => "",
+    }
+}
+
 /// server.properties difficulty can be a name (1.14+) or a number (older versions).
 pub fn difficulty_name(v: &str) -> &'static str {
     match v.trim().to_lowercase().as_str() {
@@ -189,6 +224,7 @@ pub fn settings_json(entries: &[(String, String)]) -> Json {
                 .with("type", *t)
                 .with("desc", *d)
                 .with("value", present.map(|p| if *k == "difficulty" { difficulty_name(&p.1).to_string() } else { p.1.clone() }))
+                .with("default", setting_default(k))
                 .with("present", present.is_some()),
         );
     }

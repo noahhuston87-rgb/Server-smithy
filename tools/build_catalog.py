@@ -1,0 +1,166 @@
+#!/usr/bin/env python3
+"""Builds src/data/games.idx.json and src/data/games.dat.gz from the MIT-licensed
+CubeCoders/AMPTemplates recipes plus our own mod table and hand-written recipes.
+
+    git clone --depth 1 https://github.com/CubeCoders/AMPTemplates
+    python3 tools/build_catalog.py path/to/AMPTemplates
+"""
+import base64, json, re, os, sys, gzip
+from mods_table import MODS
+from own_recipes import OWN, OVERRIDE
+SRC = sys.argv[1]; HERE = os.path.dirname(os.path.abspath(__file__)); OUT = os.path.join(HERE, '..', 'src', 'data')
+
+def text(f): return open(os.path.join(SRC, f), encoding='utf-8-sig').read()
+def rj(f):
+    if not f or not os.path.exists(os.path.join(SRC, f)): return []
+    t = text(f)
+    try: return json.loads(t)
+    except ValueError: return json.loads(re.sub(r',\s*([\]}])', r'\1', t))
+def inc(v):
+    m = re.match(r'@IncludeJSON\[(.*)\]', v or '', re.I)
+    if m: return rj(m.group(1))
+    try: return json.loads(v) if v else []
+    except ValueError: return []
+def is_win(st): return st.get('UpdateSourcePlatform') in (None, '', 'All', 'Windows') and st.get('UpdateSourceArch') not in ('aarch64', 'arm64', 'Arm64', 'AArch64')
+
+def unbrand(s, name):
+    if not isinstance(s, str): return s
+    s = re.sub(r'https?://(www\.)?cubecoders\.com/AMP\S*', '', s)
+    s = re.sub(r"\bAMP'?s\b", "Server Smithy's", s)
+    return re.sub(r'\bAMP\b', 'Server Smithy', s)
+
+def default(c):
+    d = c.get('DefaultValue')
+    if d is None: return None
+    if isinstance(d, bool): d = 'true' if d else 'false'
+    d = str(d)
+    if re.search(r'AMP_Powered', d): return '{{$ServerNameSafe}}'
+    if re.search(r'powered (by|with) AMP|AMP[- ]Powered|My Amp Host|AMP Host', d, re.I):
+        nm = re.search('name|host', c['FieldName'] + c['DisplayName'], re.I)
+        return '{{$ServerName}}' if nm or len(d) < 60 else ''
+    d = re.sub(r'https?://(www\.)?cubecoders\.com/AMP\S*', '', d)
+    d = re.sub(r'(Powered[-_ ]?By[-_ ]?AMP|AMP(?=[a-z_]*(?:Server|World|Game|Save|Host)))', 'Smithy', d)
+    return re.sub(r'\bAMP\b', 'Smithy', d)
+
+def field(c, name):
+    o = {'k': c['FieldName'], 'l': unbrand(c['DisplayName'], name).strip()}
+    cat = (c.get('Subcategory') or c.get('Category') or 'Server').split(':')[0].strip()
+    top = (c.get('Category') or '').split(':')[0].strip()
+    if top == 'Valheim Plus': cat = 'Valheim Plus: ' + cat.lower()
+    if cat != 'Server': o['c'] = cat
+    h = unbrand((c.get('Description') or '').strip(), name)
+    if h and h != o['l']: o['h'] = h
+    t = (c.get('InputType') or 'text').lower()
+    o['t'] = {'checkbox': 'bool', 'number': 'num', 'enum': 'enum', 'password': 'pass', 'textarea': 'area', 'list': 'list', 'hidden': 'hidden', 'url': 'text'}.get(t, 'text')
+    d = default(c)
+    if d not in (None, ''): o['d'] = d
+    p = c.get('ParamFieldName')
+    if p and p != o['k']: o['p'] = p
+    if p == '' or p is None: o['np'] = 1
+    if c.get('IncludeInCommandLine'): o['cl'] = 1
+    if c.get('IsFlagArgument'): o['f'] = 1
+    if c.get('SkipIfEmpty'): o['se'] = 1
+    if c.get('Hidden') or t == 'hidden': o['hid'] = 1
+    if c.get('ConfigTarget'): o['tgt'] = c['ConfigTarget']
+    if c.get('Special'): o['sp'] = c['Special']
+    if c.get('Required'): o['req'] = 1
+    for a, b in (('MinValue', 'min'), ('MaxValue', 'max'), ('Suffix', 'u'), ('Placeholder', 'ph')):
+        v = c.get(a)
+        if v not in (None, '') and 'AMP' not in str(v): o[b] = str(v)
+    e = c.get('EnumValues') or {}
+    if e and o['t'] in ('enum', 'bool'):
+        o['e'] = [[str(k), unbrand(str(v), name) if o['t'] == 'enum' else str(v)] for k, v in e.items()]
+    return o
+
+def stage(st, files):
+    o = {'n': unbrand(st.get('UpdateStageName', ''), ''), 'k': st['UpdateSource'].lower()}
+    d, a = st.get('UpdateSourceData'), st.get('UpdateSourceArgs')
+    if o['k'] == 'fetchurl' and 'c7rs.com/AMPTemplates/' in str(d):
+        f = d.split('/AMPTemplates/')[1]
+        try: files[f] = unbrand(text(f), '') if not f.endswith('.ps1') else text(f)
+        except UnicodeDecodeError: files[f] = 'base64:' + base64.b64encode(open(os.path.join(SRC, f), 'rb').read()).decode()
+        o['k'] = 'bundled'; d = f; a = a or f
+    if d not in (None, ''): o['d'] = str(d)
+    if a not in (None, ''): o['a'] = str(a)
+    for x, y in (('UpdateSourceTarget', 't'), ('UpdateSourceVersion', 'v'), ('UpdateSourceConditionSetting', 'cs'), ('UpdateSourceConditionValue', 'cv')):
+        if st.get(x) not in (None, ''): o[y] = str(st[x])
+    for x, y in (('UnzipUpdateSource', 'z'), ('OverwriteExistingFiles', 'ow'), ('DeleteAfterExtract', 'del'), ('SkipOnFailure', 'opt'), ('OneShot', 'once')):
+        if st.get(x): o[y] = 1
+    return o
+
+def ports(ps, parent=None):
+    out = []
+    for p in ps or []:
+        o = {'r': p['Ref'], 'n': p.get('Name') or p['Ref'], 'x': {'UDP': 'udp', 'TCP': 'tcp'}.get(p.get('Protocol'), 'both'), 'p': int(p['Port'])}
+        if parent: o['of'] = parent; o['off'] = int(p.get('Offset') or 0)
+        out.append(o); out += ports(p.get('ChildPorts'), p['Ref'])
+    return out
+
+def build(gid):
+    kv = {}
+    for l in open(os.path.join(SRC, gid + '.kvp'), encoding='utf-8-sig'):
+        l = l.rstrip('\r\n')
+        if '=' in l: k, v = l.split('=', 1); kv[k] = v
+    name = kv['Meta.DisplayName']; files = {}
+    g = {'id': gid, 'name': name, 'url': kv.get('Meta.URL', '')}
+    for a, b in (('App.RootDir', 'root'), ('App.BaseDirectory', 'base'), ('App.ExecutableWin', 'exe'), ('App.WorkingDir', 'wd'), ('App.CommandLineArgs', 'args'),
+                 ('App.WindowsCommandLineArgs', 'win'), ('App.CommandLineParameterFormat', 'fmt'), ('App.ExitString', 'exits'), ('App.AdminMethod', 'admin'),
+                 ('App.AdminPortRef', 'aref'), ('App.PrimaryApplicationPortRef', 'pref'), ('Console.AppReadyRegex', 'ready'), ('Console.UserJoinRegex', 'join'),
+                 ('Console.UserLeaveRegex', 'leave'), ('App.ApplicationReadyMode', 'rmode'), ('App.MaxUsers', 'max'), ('App.TailLogFilePath', 'tail'),
+                 ('App.TelnetLoginFormat', 'tlogin')):
+        v = kv.get(a, '')
+        if v and v not in ('None', '^$', '$'): g[b] = v
+    g['delim'] = kv.get('App.CommandLineParameterDelimiter', ' ')
+    g['exit'] = 'text' if kv.get('App.ExitMethod') == 'String' else 'kill' if kv.get('App.ExitMethod') == 'Kill' else 'close'
+    env = json.loads(kv.get('App.EnvironmentVariables') or '{}')
+    env = {k: v for k, v in env.items() if not k.startswith(('LD_', 'WINE', 'DISPLAY'))}
+    if env: g['env'] = env
+    g['ports'] = ports(inc(kv.get('App.Ports')))
+    g['stages'] = [stage(s, files) for s in inc(kv.get('App.UpdateSources')) if is_win(s)]
+    g['pre'] = [stage(s, files) for s in inc(kv.get('App.PreStartStages')) if is_win(s)]
+    g['set'] = [field(c, name) for c in rj(kv.get('Meta.ConfigManifest')) if not c['DisplayName'].strip().startswith('Please Note') and 'Hexium' not in c.get('Description', '')]
+    cf = []
+    for m in rj(kv.get('Meta.MetaConfigManifest')):
+        if not m.get('ConfigFile') or 'LinuxServer' in m['ConfigFile']: continue
+        o = {'file': m['ConfigFile'], 'type': m.get('ConfigType') or 'kvp', 'auto': 1 if m.get('AutoMap') else 0}
+        for a, b in (('ConfigFormat', 'fmt'), ('ConfigFileTemplate', 'tpl'), ('Name', 'name'), ('ConfigEncoding', 'enc')):
+            if m.get(a): o[b] = m[a]
+        if m.get('Subsections'): o['sub'] = [[s.get('Heading', '$root'), s.get('SettingMappings', {})] for s in m['Subsections']]
+        cf.append(o)
+    g['cfg'] = cf
+    if files: g['files'] = files
+    img = re.match(r'steam:(\d+)', kv.get('Meta.DisplayImageSource', ''))
+    anon = kv.get('App.SteamUpdateAnonymousLogin')
+    return g, int(img.group(1)) if img else 0, anon
+
+def main():
+    rank = 0; idx = []; lines = []
+    for l in open(os.path.join(HERE, 'games_top.txt')):
+        l = l.strip()
+        if not l or l.startswith('#'): continue
+        gid, cat = [x.strip() for x in l.split('|')]; rank += 1
+        if gid == 'minecraft':
+            idx.append({'id': gid, 'name': 'Minecraft: Java Edition', 'cat': cat, 'rank': rank, 'img': 0, 'mods': 1, 'port': 25565, 'src': 'official'}); continue
+        g, img, anon = OWN[gid]() if gid in OWN else build(gid)
+        g.update(OVERRIDE.get(gid, {}))
+        img = {'palworld': 1623730, 'enshrouded': 1203620, 'unturned': 304930, 'runescape-dragonwilds': 1374490, 'dragonwilds': 1374490}.get(gid, img)
+        m = MODS.get(gid)
+        if m: g['mods'] = m
+        opts = sorted({s['cs'] for s in g['stages'] if s.get('cs')})
+        rx = re.compile(r'mod|bepinex|oxide|carbon|ue4ss|plugin|cssharp|loader', re.I)
+        g['modopts'] = [f['k'] for f in g['set'] if rx.search(f['k']) and (f['k'] in opts or f['k'] in (m or {}).get('opts', []))]
+        steam = [s for s in g['stages'] if s['k'] == 'steamcmd' and s.get('d') != '1007']
+        main_port = next((p['p'] for p in g['ports'] if p['r'] == g.get('pref')), g['ports'][0]['p'] if g['ports'] else 0)
+        e = {'id': gid, 'name': g['name'], 'cat': cat, 'rank': rank, 'img': img, 'port': main_port, 'src': 'steam' if steam else 'web', 'mods': 1 if (m or g['modopts']) else 0, 'set': sum(1 for f in g['set'] if not f.get('hid'))}
+        if steam: e['app'] = int(re.sub(r'\D', '', steam[0]['d']) or 0)
+        if steam and anon != 'True': e['own'] = 1
+        idx.append(e); 
+        body = json.dumps(g, ensure_ascii=False, separators=(',', ':')).replace('AMPServer', 'SmithyServer').replace('AMPStaxelServer', 'SmithyServer').replace('ConfigServerName=\\"AMP\\"', 'ConfigServerName=\\"{{$ServerName}}\\"')
+        lines.append(gid + '\t' + body)
+    os.makedirs(OUT, exist_ok=True)
+    json.dump(idx, open(os.path.join(OUT, 'games.idx.json'), 'w', encoding='utf-8'), ensure_ascii=False, separators=(',', ':'))
+    raw = '\n'.join(lines).encode()
+    with open(os.path.join(OUT, 'games.dat.gz'), 'wb') as f:
+        with gzip.GzipFile(filename='', mode='wb', fileobj=f, mtime=0, compresslevel=9) as z: z.write(raw)
+    print(len(idx), 'games;', len(raw) // 1024, 'KB raw;', os.path.getsize(os.path.join(OUT, 'games.dat.gz')) // 1024, 'KB gz;', sum(e['mods'] for e in idx), 'with mods')
+if __name__ == '__main__': main()

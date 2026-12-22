@@ -1,0 +1,19 @@
+# One job per line.
+valheim
+terraria,tshock
+palworld
+rust
+project-zomboid
+seven-days-to-die
+factorio
+counter-strike16
+minecraft-bedrock
+satisfactory
+v-rising
+unturned
+core-keeper
+abiotic-factor
+vintage-story-new
+team-fortress2
+fivem
+luanti,openttd

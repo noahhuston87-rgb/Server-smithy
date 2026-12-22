@@ -31,7 +31,7 @@ pub fn init(app: &Arc<App>) {
     let _ = APP.set(app.clone());
 }
 
-fn app() -> Option<&'static Arc<App>> {
+pub fn app() -> Option<&'static Arc<App>> {
     APP.get()
 }
 
@@ -47,14 +47,15 @@ fn say(s: &Server, m: &str) {
 /// Servers may share a port; only one of them can be up at a time.
 pub fn claim_port(s: &Arc<Server>) -> Result<(), String> {
     let Some(app) = app() else { return Ok(()) };
-    let port = s.port();
+    let mine = s.all_ports();
     for o in app.list() {
-        if o.id == s.id || o.port() != port {
+        if o.id == s.id {
             continue;
         }
-        if o.is_running() || o.status() == Status::Installing {
+        let Some(port) = crate::games::clash(&mine, &o.all_ports()) else { continue };
+        if o.is_running() || o.status() == Status::Installing && o.is_mc() {
             return Err(format!(
-                "Port {} is being used by \"{}\" right now. Servers that share a port take turns - stop \"{}\" first, then start this one.",
+                "Port {} is being used by \"{}\" right now. Servers that share a port take turns - stop \"{}\" first, or give this server its own ports.",
                 port,
                 o.name(),
                 o.name()
@@ -72,6 +73,34 @@ pub fn claim_port(s: &Arc<Server>) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// Checks before starting a game other than Minecraft.
+pub fn preflight_game(s: &Arc<Server>) -> Result<(), String> {
+    claim_port(s)?;
+    if !s.dir().is_dir() {
+        return Err(format!("The server folder is missing: {}", s.dir().display()));
+    }
+    for p in s.all_ports() {
+        let udp = p.proto != "tcp" && !crate::sys::udp_free(p.port);
+        let tcp = p.proto != "udp" && !crate::sys::port_free(p.port);
+        if udp || tcp {
+            return Err(format!("Port {} ({}) is already in use by another program - maybe a copy of this server that didn't close. Close it, or change the port on the Launch tab.", p.port, p.name));
+        }
+    }
+    Ok(())
+}
+
+/// What a Windows exit code means, in plain words.
+pub fn exit_meaning(c: i32) -> Option<&'static str> {
+    Some(match c as u32 {
+        0xC000_0135 => "Windows says a system file is missing. Most games need the \"Microsoft Visual C++ Redistributable\" (x64), some also DirectX: get them from aka.ms/vs/17/release/vc_redist.x64.exe and microsoft.com, then start again.",
+        0xC000_007B => "The server program and a system file don't match (32/64-bit). Installing the Microsoft Visual C++ Redistributable (x64 and x86) usually fixes this.",
+        0xC000_0005 => "The server crashed (access violation). If you added mods, turn them off and try again; otherwise press Repair on the Launch tab.",
+        0xC000_0409 => "The server stopped itself after an internal error. Turn off mods and check the settings, or press Repair on the Launch tab.",
+        0xC000_013A => "The server was closed (Ctrl+C or its window was closed).",
+        _ => return None,
+    })
 }
 
 // ---------------------------------------------------------------- mod info

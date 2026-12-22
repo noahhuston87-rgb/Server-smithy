@@ -1,0 +1,203 @@
+# The top 200, most popular first. "id | category". Order: the first 24 follow live server/player
+# counts (gameserverkings.com "State of game servers", 30-day averages, 21 Dec 2026) mixed with how
+# often a game is self-hosted; the rest is a judgement call from server-host lists and panels.
+minecraft | Sandbox & building
+counter-strike2 | Shooter
+dayz-original | Survival
+rust | Survival
+palworld | Survival
+ark-sa | Survival
+ark-se | Survival
+valheim | Survival
+terraria | Sandbox & building
+garrys-mod | Sandbox & building
+project-zomboid | Survival
+seven-days-to-die | Survival
+enshrouded | Survival
+fivem | Roleplay & open world
+hytale | Sandbox & building
+left-4-dead2 | Shooter
+team-fortress2 | Shooter
+satisfactory | Sandbox & building
+factorio | Sandbox & building
+scum | Survival
+arma3 | Shooter
+space-engineers-generic | Space
+v-rising | Survival
+squad-dedicated-server | Shooter
+conan-exiles-enhanced | Survival
+unturned | Survival
+minecraft-bedrock | Sandbox & building
+killing-floor-2 | Shooter
+insurgencysandstorm | Shooter
+dont-starve-together | Survival
+core-keeper | Sandbox & building
+sons-of-the-forest | Survival
+the-forest | Survival
+arma-reforger | Shooter
+beammp | Racing & driving
+assetto-corsa | Racing & driving
+euro-truck-simulator-2 | Racing & driving
+counter-strike16 | Shooter
+theisle-evrima | Survival
+soulmask | Survival
+icarus | Survival
+abiotic-factor | Survival
+windrose | Survival
+runescape-dragonwilds | Survival
+sa-mp | Roleplay & open world
+redm | Roleplay & open world
+vintage-story-new | Survival
+tmodloader14 | Sandbox & building
+tshock | Sandbox & building
+scp-secret-laboratory | Shooter
+farming-simulator-25 | Simulation
+american-truck-simulator | Racing & driving
+barotrauma | Co-op & party
+stardew-valley | Simulation
+starbound | Sandbox & building
+eco | Simulation
+astroneer | Space
+counter-strike-source | Shooter
+impostor | Co-op & party
+mordhau | Shooter
+humanitz | Survival
+nightingale | Survival
+smalland | Survival
+the-front | Survival
+vein | Survival
+star-rupture | Survival
+stationeers | Space
+empyrion-galactic-survival | Space
+avorion | Space
+openttd | Strategy
+insurgency | Shooter
+rising-storm2-vietnam | Shooter
+killing-floor | Shooter
+left-4-dead | Shooter
+sven-co-op | Shooter
+half-life2dm | Shooter
+half-life | Shooter
+day-of-defeat-source | Shooter
+no-more-room-in-hell | Shooter
+black-mesa | Shooter
+mta-sa | Roleplay & open world
+open-mp | Roleplay & open world
+ragemp | Roleplay & open world
+fivem-enhanced | Roleplay & open world
+tes3mp | Roleplay & open world
+skyrim-together-reborn | Roleplay & open world
+mount-and-blade2 | Strategy
+mount-and-blade-warband | Strategy
+necesse | Sandbox & building
+aska | Survival
+sunkenland | Survival
+bellwright | Survival
+lotr-moria | Survival
+myth-of-empires | Survival
+frozen-flame | Survival
+no-one-survived | Survival
+night-of-the-dead | Survival
+subsistence | Survival
+pixark | Survival
+craftopia | Survival
+voyagers-of-nera | Survival
+romestead | Survival
+stormforge | Survival
+dysterra | Survival
+last-oasis | Survival
+hurtworld | Survival
+miscreated | Survival
+deadpoly | Survival
+deadmatter | Survival
+survive-the-nights | Survival
+path-of-titans | Survival
+beasts-of-bermuda | Survival
+day-of-dragons | Survival
+draconia | Survival
+longvinter | Survival
+swords-n-magic-and-stuff | Survival
+solace-crafting | Survival
+plains-of-pain | Survival
+reign-of-kings | Survival
+dark-and-light | Survival
+rising-world | Sandbox & building
+colony-survival | Sandbox & building
+foundry | Sandbox & building
+desynced | Strategy
+the-riftbreaker | Strategy
+terratech-worlds | Sandbox & building
+astro-colony | Space
+cubic-odyssey | Space
+space-engineers-torch | Space
+stormworks | Simulation
+sapiens | Simulation
+motortown | Racing & driving
+wreckfest | Racing & driving
+wreckfest2 | Racing & driving
+assetto-corsa-comp | Racing & driving
+mxbikes | Racing & driving
+kissmp | Racing & driving
+turbo-sliders-unlimited | Racing & driving
+farming-simulator-22 | Simulation
+farming-simulator-19 | Simulation
+kerbal-space-program | Space
+nuclear-option | Shooter
+ground-branch | Shooter
+operation-harsh-doorstop | Shooter
+exfil | Shooter
+post-scriptum | Shooter
+holdfast | Shooter
+over-the-top-wwi | Shooter
+silica | Shooter
+military-conflict-vietnam | Shooter
+battalion-legacy | Shooter
+blackwake | Shooter
+sniper-elite-4 | Shooter
+natural-selection-2 | Shooter
+red-orchestra2 | Shooter
+chivalry-medieval-warfare | Shooter
+contagion | Shooter
+alien-swarm-reactive-drop | Shooter
+fistful-of-frags | Shooter
+pirates-vikings-knights2 | Shooter
+zombie-panic-source | Shooter
+synergy | Shooter
+dino-d-day | Shooter
+nuclear-dawn | Shooter
+dystopia | Shooter
+arma2 | Shooter
+titanfall2 | Shooter
+renegadex | Shooter
+sbox | Sandbox & building
+brickadia | Sandbox & building
+tower-unite | Co-op & party
+puck | Co-op & party
+knockout-city | Co-op & party
+clone-hero | Co-op & party
+broke-protocol | Roleplay & open world
+staxel | Sandbox & building
+creativerse | Sandbox & building
+portal-knights | Sandbox & building
+luanti | Sandbox & building
+veloren | Sandbox & building
+starmade | Space
+subnautica2 | Survival
+wurm-unlimited | Survival
+carrier-command2 | Strategy
+space-station14 | Co-op & party
+mindustry | Strategy
+openra-red-alert | Strategy
+openra-tiberian-dawn | Strategy
+openrct2 | Simulation
+rimworld-together | Simulation
+supertuxkart | Racing & driving
+counter-strike-czero | Classic
+team-fortress-classic | Classic
+day-of-defeat | Classic
+quake3-arena | Classic
+ut2004 | Classic
+ut99 | Classic
+xonotic | Classic
+wolfenstein-et | Classic
+teeworlds | Classic

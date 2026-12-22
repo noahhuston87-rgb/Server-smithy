@@ -185,7 +185,8 @@ pub fn play_info(app: &App, server: &Server) -> Json {
     let port = server.port();
     let lan = crate::appops::addresses().into_iter().filter(|a| !a.bool_or("tailscale", false)).map(|a| a.str_or("ip", "")).next();
     let ts = crate::appops::addresses().into_iter().find(|a| a.bool_or("tailscale", false)).map(|a| a.str_or("ip", ""));
-    let fmt = |ip: &str| if port == 25565 { ip.to_string() } else { format!("{}:{}", ip, port) };
+    let mc = server.is_mc();
+    let fmt = |ip: &str| if mc && port == 25565 { ip.to_string() } else { format!("{}:{}", ip, port) };
     let mut addrs = vec![Json::obj().with("label", "On this PC").with("addr", fmt("localhost"))];
     if let Some(l) = &lan {
         addrs.push(Json::obj().with("label", "Same Wi-Fi / home network").with("addr", fmt(l)));
@@ -195,6 +196,11 @@ pub fn play_info(app: &App, server: &Server) -> Json {
     }
     if let Some(p) = public_ip() {
         addrs.push(Json::obj().with("label", "Friends (internet)").with("addr", fmt(&p)).with("note", format!("Works when port {} is forwarded on your router.", port)));
+    }
+    if !mc {
+        let fw: Vec<String> = server.all_ports().iter().filter(|p| !p.name.to_lowercase().contains("rcon") && !p.name.to_lowercase().contains("telnet")).map(|p| format!("{} {}", p.port, if p.proto == "both" { "TCP+UDP".to_string() } else { p.proto.to_uppercase() })).collect();
+        let app_id = crate::games::info(&server.game()).map(|g| g.i64_or("img", 0)).unwrap_or(0);
+        return Json::obj().with("addresses", Json::Arr(addrs)).with("forward", fw.join(", ")).with("steam_app", app_id).with("game", server.game_name());
     }
     let det = crate::jars::detect_server(&server.dir());
     let pack = det.get("modpack").cloned().filter(|m| !m.str_or("mc_version", "").is_empty());
@@ -211,6 +217,11 @@ pub fn play_info(app: &App, server: &Server) -> Json {
 
 pub fn join_info(app: &App, server: &Server) -> String {
     let i = play_info(app, server);
+    if !server.is_mc() {
+        let a = i.get("addresses").and_then(|a| a.as_arr()).cloned().unwrap_or_default();
+        let ip = a.iter().find(|x| x.str_or("label", "").starts_with("Friends")).or(a.last()).map(|x| x.str_or("addr", "")).unwrap_or_default();
+        return format!("Join \"{}\" ({})\n\nAddress: {}\nOr look for \"{}\" in the game's server list.\n", server.name(), server.game_name(), ip, server.name());
+    }
     let mut t = format!("Join {} on Minecraft {}", server.name(), server.mc_version());
     let loader = server.p().str_or("loader", "");
     if !loader.is_empty() && loader != "vanilla" && loader != "plugins" {
@@ -279,76 +290,15 @@ pub fn start_overlay(app: &Arc<App>, port: u16) -> Result<(), String> {
     if !cfg!(windows) {
         return Err("The overlay works on Windows only.".into());
     }
-    let cfg = app.setting("overlay");
-    let pidf = app.home.join(".overlay.pid");
-    if let Some(pid) = util::read_string(&pidf) {
-        let mut c = Command::new("tasklist");
-        c.args(["/FI", &format!("PID eq {}", pid.trim()), "/NH"]);
-        hide_window(&mut c);
-        if let Ok(o) = c.output() {
-            if String::from_utf8_lossy(&o.stdout).contains("powershell") {
-                return Ok(()); // already running; it re-reads its settings
-            }
+    static CHILD: std::sync::Mutex<Option<std::process::Child>> = std::sync::Mutex::new(None);
+    let mut c = CHILD.lock().unwrap();
+    if let Some(ch) = c.as_mut() {
+        if matches!(ch.try_wait(), Ok(None)) {
+            return Ok(()); // already running; it re-reads its settings
         }
     }
-    let script = format!(
-        r#"Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-$base = 'http://127.0.0.1:{port}/api/overlay/'
-$k = '{tok}'
-$f = New-Object System.Windows.Forms.Form
-$f.FormBorderStyle = 'None'; $f.TopMost = $true; $f.ShowInTaskbar = $false
-$f.BackColor = [System.Drawing.Color]::FromArgb(14,15,17); $f.Opacity = {op}
-$f.StartPosition = 'Manual'; $f.AutoSize = $true; $f.AutoSizeMode = 'GrowAndShrink'; $f.Padding = New-Object System.Windows.Forms.Padding(10)
-$l = New-Object System.Windows.Forms.Label
-$l.AutoSize = $true; $l.ForeColor = [System.Drawing.Color]::FromArgb(230,232,235); $l.Font = New-Object System.Drawing.Font('Segoe UI', 10)
-$f.Controls.Add($l)
-$scr = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
-$f.Location = New-Object System.Drawing.Point(({x}), ({y}))
-$script:drag = $null
-$l.add_MouseDown({{ param($s,$e) if (-not $script:locked) {{ $script:drag = $e.Location }} }})
-$l.add_MouseMove({{ param($s,$e) if ($script:drag) {{ $f.Left += $e.X - $script:drag.X; $f.Top += $e.Y - $script:drag.Y }} }})
-$l.add_MouseUp({{ $script:drag = $null; try {{ Invoke-WebRequest -UseBasicParsing -TimeoutSec 3 ($base + 'pos?k=' + $k + '&x=' + $f.Left + '&y=' + $f.Top) | Out-Null }} catch {{}} }})
-$t = New-Object System.Windows.Forms.Timer; $t.Interval = 2000
-$t.add_Tick({{
-  try {{
-    $r = Invoke-WebRequest -UseBasicParsing -TimeoutSec 3 ($base + 'state?k=' + $k)
-    $lines = $r.Content -split "`n"
-    $mode = $lines[0]; $script:locked = ($lines[1] -eq 'locked')
-    $l.Text = ($lines[2..($lines.Length-1)] -join "`n").TrimEnd()
-    $show = $false
-    if ($mode -eq 'show') {{ $show = $true }}
-    elseif ($mode -eq 'auto') {{ $show = [bool](Get-Process -Name javaw,java -ErrorAction SilentlyContinue | Where-Object {{ $_.MainWindowTitle -like 'Minecraft*' }}) }}
-    elseif ($mode -eq 'quit') {{ $f.Close() }}
-    $f.Visible = $show
-  }} catch {{ $f.Close() }}
-}})
-$t.Start()
-$f.add_Shown({{ $f.Visible = $false }})
-[System.Windows.Forms.Application]::Run($f)
-"#,
-        port = port,
-        tok = app.local_token,
-        op = cfg.get("opacity").and_then(|o| o.as_f64()).unwrap_or(0.82).clamp(0.3, 1.0),
-        x = cfg.get("x").and_then(|v| v.as_i64()).map(|v| v.to_string()).unwrap_or("$scr.Right - 360".into()),
-        y = cfg.get("y").and_then(|v| v.as_i64()).map(|v| v.to_string()).unwrap_or("$scr.Top + 20".into()),
-    );
-    let ps1 = app.home.join(".overlay.ps1");
-    std::fs::write(&ps1, script).map_err(|e| e.to_string())?;
-    let mut c = Command::new("powershell");
-    c.args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-STA", "-File"]).arg(&ps1);
-    hide_window(&mut c);
-    let ch = c.spawn().map_err(|e| e.to_string())?;
-    let _ = std::fs::write(&pidf, ch.id().to_string());
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let ch = Command::new(exe).arg("--overlay").arg(port.to_string()).arg("--home").arg(&app.home).spawn().map_err(|e| e.to_string())?;
+    *c = Some(ch);
     Ok(())
-}
-
-pub fn stop_overlay(app: &App) {
-    let pidf = app.home.join(".overlay.pid");
-    if let Some(pid) = util::read_string(&pidf) {
-        let mut c = Command::new("taskkill");
-        c.args(["/PID", pid.trim(), "/F"]);
-        hide_window(&mut c);
-        let _ = c.output();
-        let _ = std::fs::remove_file(pidf);
-    }
 }

@@ -2,7 +2,7 @@ name: Build & release
 
 on:
   push:
-    branches: [main]
+    branches: [main, v4]
   pull_request:
   workflow_dispatch:
   # Publishing a release on GitHub (Releases -> Draft a new release) builds the
@@ -20,7 +20,16 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Rust toolchain
-        run: rustup toolchain install stable --profile minimal
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: windows-${{ hashFiles('Cargo.lock') }}
 
       - name: Test
         run: cargo test --release
@@ -28,19 +37,56 @@ jobs:
       - name: Build
         run: cargo build --release
 
-      - name: Collect the app
-        shell: cmd
+      # Opens the real window with a few sample servers and takes pictures of the screens.
+      - name: Open the window
+        shell: pwsh
+        timeout-minutes: 6
+        env:
+          SMITHY_SHOTS: ${{ github.workspace }}\shots
+          SMITHY_SCREENS: home,new,new:valheim,new:minecraft,s:Vikings:gset,s:Vikings:gmods,s:Berk:launch,settings
+          SMITHY_WAIT: 120
         run: |
-          mkdir dist
-          copy /y "target\release\server-smithy.exe" "dist\Server-Smithy.exe"
+          python tools/ci/sample_servers.py D:\sample
+          $p = Start-Process target\release\server-smithy.exe -ArgumentList '--home','D:\sample' -PassThru
+          if (-not $p.WaitForExit(240000)) { $p.Kill(); Get-Content D:\sample\*.log; throw "The window didn't finish" }
+          Get-Content D:\sample\*.log
+          if ((Get-ChildItem shots -Filter *.png).Count -lt 8) { throw "Some screens are missing" }
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screens
+          path: shots/*.png
 
       - name: Make the installer
-        continue-on-error: true
-        shell: cmd
+        shell: pwsh
         run: |
-          call make-installer.bat nopause
-          if not exist ServerSmithy-Setup.exe exit /b 1
-          copy /y ServerSmithy-Setup.exe dist\ServerSmithy-Setup.exe
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress | Out-Null }
+          $v = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+          & $iscc /Qp "/DAppVersion=$v" installer\server-smithy.iss
+          if ($LASTEXITCODE) { throw "Inno Setup failed" }
+          New-Item -ItemType Directory dist | Out-Null
+          Copy-Item target\release\server-smithy.exe dist\Server-Smithy.exe
+          Copy-Item ServerSmithy-Setup.exe dist\
+
+      - name: Install, open, close, uninstall
+        shell: pwsh
+        run: |
+          $dir = "$env:LOCALAPPDATA\Programs\Server Smithy"
+          Start-Process .\ServerSmithy-Setup.exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait
+          if (-not (Test-Path "$dir\Server Smithy.exe")) { throw "Not installed" }
+          $p = Start-Process "$dir\Server Smithy.exe" -ArgumentList '--home','D:\run' -PassThru
+          Start-Sleep 12
+          if ($p.HasExited) { Get-Content D:\run\*.log; throw "It closed by itself" }
+          # A second copy hands over to the first and exits
+          $q = Start-Process "$dir\Server Smithy.exe" -ArgumentList '--home','D:\run' -PassThru
+          if (-not $q.WaitForExit(15000)) { throw "The second copy kept running" }
+          Start-Process "$dir\Server Smithy.exe" -ArgumentList '--home','D:\run','--quit' -Wait
+          if (-not $p.WaitForExit(20000)) { throw "It didn't quit when asked" }
+          Start-Process "$dir\unins000.exe" -ArgumentList '/VERYSILENT' -Wait
+          Start-Sleep 3
+          if (Test-Path "$dir\Server Smithy.exe") { throw "Not removed" }
 
       - uses: actions/upload-artifact@v4
         with:
@@ -57,8 +103,8 @@ jobs:
           body: |
 
             ---
-            ⚠️ **Testing phase** - keep backups of your worlds.
+            ⚠️ **Testing phase** - keep backups of your servers.
             ⚠️ **Port forwarding is still up to you** - see the README for how to open your ports.
 
+            **New here?** Download `ServerSmithy-Setup.exe` and run it.
             **Already have Server Smithy 3.1 or newer?** Settings → Update the app… → *Update from GitHub*.
-            **Coming from 3.0 / the Java app?** Run `Update Server Smithy.bat` from the repo once, or download `Server-Smithy.exe` below and replace your old `Server Smithy.exe` with it.

@@ -19,6 +19,9 @@ const STATIC: &[(&str, &str, &[u8])] = &[
     ("/favicon.png", "image/png", include_bytes!("ui/favicon.png")),
 ];
 
+/// Where the private channel listens (the overlay needs it).
+pub static CONTROL_PORT: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(8765);
+
 pub struct Req {
     pub method: String,
     pub path: String,
@@ -208,6 +211,17 @@ fn authed(app: &App, req: &Req, remote: bool) -> bool {
     !c.is_empty() && app.sessions.lock().unwrap().contains(&c)
 }
 
+/// Used by the app's own window: run a command directly, no network involved.
+/// `path` may carry a query ("s/My server/mods?folder=mods").
+pub fn call(app: &Arc<App>, post: bool, path: &str, body: &Json) -> Result<Json, String> {
+    let (p, q) = path.split_once('?').unwrap_or((path, ""));
+    let query = q.split('&').filter(|x| !x.is_empty()).map(|kv| { let (k, v) = kv.split_once('=').unwrap_or((kv, "")); (k.to_string(), util::url_decode(v)) }).collect();
+    let req = Req { method: if post { "POST" } else { "GET" }.into(), path: format!("/api/{}", p), query, headers: vec![], body: if post { body.to_string().into_bytes() } else { vec![] } };
+    let r = api(app, &req, false).ok_or("unknown command")?;
+    let j = Json::parse(&String::from_utf8_lossy(&r.body)).unwrap_or_else(|_| Json::obj());
+    if r.status >= 400 { Err(j.str_or("error", "Something went wrong")) } else { Ok(j) }
+}
+
 fn handle(app: &Arc<App>, req: &Req, remote: bool) -> Resp {
     // Block cross-site requests (a web page poking at localhost).
     let origin = req.header("origin");
@@ -217,15 +231,25 @@ fn handle(app: &Arc<App>, req: &Req, remote: bool) -> Resp {
             return err(401, "cross-site request blocked");
         }
     }
-    if req.path == "/" || req.path == "/index.html" {
-        if !remote && req.q("k") == app.local_token {
-            return Resp {
-                status: 302,
-                ctype: "text/plain",
-                body: vec![],
-                headers: vec![format!("Set-Cookie: smithy={}; Path=/; HttpOnly; SameSite=Strict", app.local_token), "Location: /".into()],
-            };
+    if !remote {
+        // The private channel on this PC: a second copy of the app, the installer and the
+        // overlay use it. The interface itself is the app's own window.
+        if req.path == "/api/ping" {
+            return ok(Json::obj().with("app", "server-smithy").with("version", VERSION));
         }
+        if !authed(app, req, false) {
+            return err(401, "not allowed");
+        }
+        return match req.path.as_str() {
+            "/api/show" => {
+                crate::gui::show();
+                ok(done())
+            }
+            "/api/quit" | "/api/overlay/state" | "/api/overlay/pos" => api(app, req, false).unwrap_or_else(|| err(404, "unknown")),
+            _ => err(404, "unknown"),
+        };
+    }
+    if req.path == "/" || req.path == "/index.html" {
         return Resp { status: 200, ctype: "text/html; charset=utf-8", body: INDEX.as_bytes().to_vec(), headers: vec![] };
     }
     if let Some((_, ct, data)) = STATIC.iter().find(|(p, _, _)| *p == req.path) {
@@ -268,8 +292,16 @@ fn handle(app: &Arc<App>, req: &Req, remote: bool) -> Resp {
 
 fn summary(s: &Arc<Server>) -> Json {
     let p = s.p();
+    let (game, game_name, mc) = (s.game(), s.game_name(), s.is_mc());
     let rt = s.rt.lock().unwrap();
     Json::obj()
+        .with("game", game)
+        .with("game_name", game_name)
+        .with("minecraft", mc)
+        .with("needs_login", p.bool_or("needs_login", false))
+        .with("installed_at", p.i64_or("installed_at", 0))
+        .with("progress", rt.progress.as_ref().map(|x| x.0.clone()))
+        .with("progress_part", rt.progress.as_ref().map(|x| x.1 as f64).unwrap_or(-1.0))
         .with("id", s.id.clone())
         .with("name", p.str_or("name", &s.id))
         .with("status", rt.status.as_str())
@@ -415,6 +447,34 @@ fn api(app: &Arc<App>, req: &Req, remote: bool) -> Option<Resp> {
             res(util::write_atomic(&extras::quick_path(app), b.str_or("text", "").as_bytes()).map(|_| done()))
         }
         (["servers", "new"], true) => res(new_server(app, &b)),
+        (["servers", "new-game"], true) => res(crate::games::create(app, &b).and_then(|s| {
+            let byo = crate::games::of(&s).and_then(|g| crate::games::byo_note(&g));
+            if let Some(n) = &byo {
+                s.note(n);
+            }
+            crate::games::install(app, &s, b.bool_or("start", false) && byo.is_none())?;
+            Ok(done().with("id", s.id.clone()))
+        })),
+        (["servers", "new-path"], true) => {
+            if remote {
+                return Some(err(400, "Only on the PC."));
+            }
+            res(new_server_path(app, &b))
+        }
+        (["update-path"], true) => {
+            if remote {
+                return Some(err(400, "Only on the PC."));
+            }
+            let p = std::path::PathBuf::from(b.str_or("path", ""));
+            res(std::fs::read(&p).map_err(|e| e.to_string()).and_then(|d| crate::appops::update_app(app, &p.file_name().unwrap_or_default().to_string_lossy(), &d)).map(|m| done().with("note", m)))
+        }
+        (["steam-user"], false) => ok(Json::obj().with("user", app.setting("steam_user"))),
+        (["steam-signin"], true) => {
+            if remote {
+                return Some(err(400, "Sign in to Steam on the PC."));
+            }
+            res(crate::games::steam_sign_in(app, &b.str_or("user", "")).map(|_| done()))
+        }
         (["servers", "new-upload"], true) => res(new_server_upload(app, req)),
         (["launchers"], false) => ok(crate::launchers::list(app)),
         (["launchers"], true) => {
@@ -440,7 +500,12 @@ fn api(app: &Arc<App>, req: &Req, remote: bool) -> Option<Resp> {
         (["overlay", "state"], false) => {
             let o = app.setting("overlay");
             let mode = if !o.bool_or("enabled", false) { "quit".to_string() } else { o.str_or("mode", "auto") };
-            let t = format!("{}\n{}\n{}", mode, if o.bool_or("locked", false) { "locked" } else { "free" }, crate::launchers::overlay_text(app));
+            let pos = match (o.get("x").and_then(|x| x.as_i64()), o.get("y").and_then(|x| x.as_i64())) {
+                (Some(x), Some(y)) => format!("{},{}", x, y),
+                _ => String::new(),
+            };
+            let games: Vec<String> = app.list().iter().map(|s| s.game_name()).collect();
+            let t = format!("{}\n{}\n{}\n{}\n{}\n{}", mode, if o.bool_or("locked", false) { "locked" } else { "free" }, o.get("opacity").and_then(|x| x.as_f64()).unwrap_or(0.82), pos, games.join(";"), crate::launchers::overlay_text(app));
             Resp { status: 200, ctype: "text/plain; charset=utf-8", body: t.into_bytes(), headers: vec![] }
         }
         (["overlay", "pos"], false) => {
@@ -473,10 +538,7 @@ fn api(app: &Arc<App>, req: &Req, remote: bool) -> Option<Resp> {
                 }
             }
             app.save_settings();
-            let port = app.setting("app_port").as_i64().unwrap_or(8765) as u16;
-            if b.get("opacity").is_some() || b.get("x").is_some() {
-                crate::launchers::stop_overlay(app);
-            }
+            let port = CONTROL_PORT.load(std::sync::atomic::Ordering::Relaxed);
             if app.setting("overlay").bool_or("enabled", false) {
                 if let Err(e) = crate::launchers::start_overlay(app, port) {
                     return Some(err(400, &e));
@@ -507,7 +569,24 @@ fn server_api(app: &Arc<App>, s: &Arc<Server>, rest: &[&str], post: bool, req: &
             j.set("profile", p);
             j.set("port", s.port());
             j.set("dir", s.dir().to_string_lossy().into_owned());
+            if !s.is_mc() {
+                let g = crate::games::of(s);
+                j.set("installed", crate::games::installed(s));
+                j.set("byo", g.as_ref().and_then(|g| crate::games::byo_note(g)));
+                j.set("url", g.as_ref().map(|g| g.str_or("url", "")).unwrap_or_default());
+                j.set("exe", g.as_ref().and_then(|g| crate::games::exe_path(s, g)).map(|p| p.to_string_lossy().into_owned()));
+                j.set("ports", Json::Arr(s.all_ports().iter().map(|p| Json::obj().with("key", p.key.as_str()).with("name", p.name.as_str()).with("proto", p.proto.as_str()).with("port", p.port).with("follows", p.follows.as_ref().map(|f| f.0.clone()))).collect()));
+                j.set("clash", Json::Arr(app.list().iter().filter(|o| o.id != s.id && crate::games::clash(&s.all_ports(), &o.all_ports()).is_some()).map(|o| Json::from(o.name())).collect()));
+                j.set("last_exit", s.rt.lock().unwrap().last_exit);
+                j.set("next_restart", s.planned_restart());
+                return ok(j);
+            }
             j.set("detect", jars::detect_server(&s.dir()));
+            let mut names: Vec<String> = std::fs::read_dir(s.dir()).map(|r| r.flatten().filter(|e| e.path().is_file()).map(|e| e.file_name().to_string_lossy().into_owned()).collect()).unwrap_or_default();
+            names.sort_by_key(|n| n.to_lowercase());
+            let pick = |ext: &[&str]| Json::Arr(names.iter().filter(|n| ext.iter().any(|e| n.to_lowercase().ends_with(e))).map(|n| Json::from(n.as_str())).collect());
+            j.set("jars", pick(&[".jar"]));
+            j.set("scripts", pick(&[".bat", ".cmd"]));
             j.set("eula", util::read_string(&s.dir().join("eula.txt")).map(|t| t.lines().any(|l| l.trim().eq_ignore_ascii_case("eula=true"))).unwrap_or(false));
             j.set("used_ports", Json::Arr(app.used_ports(&s.id).into_iter().map(|(p, n)| Json::obj().with("port", p).with("name", n)).collect()));
             let mc = s.mc_version();
@@ -580,6 +659,41 @@ fn server_api(app: &Arc<App>, s: &Arc<Server>, rest: &[&str], post: bool, req: &
             }
         }
         (["spawns"], false) => ok(extras::spawns(s)),
+        (["update"], true) => res(crate::games::install(app, s, b.bool_or("start", false)).map(|_| done())),
+        (["gset"], false) => ok(crate::games::settings_json(s)),
+        (["gset"], true) => res(crate::games::save_settings(s, b.get("values").unwrap_or(&Json::Null)).map(|m| done().with("note", m))),
+        (["gmods"], false) => ok(crate::gamemods::info(s)),
+        (["gmod-add"], true) => {
+            if remote {
+                return err(400, "Add mods on the PC.");
+            }
+            res(crate::gamemods::add(s, b.i64_or("dir", 0).max(0) as usize, std::path::Path::new(&b.str_or("path", ""))).map(|m| done().with("note", m)))
+        }
+        (["gmod-toggle"], true) => res(crate::gamemods::toggle(s, b.i64_or("dir", 0).max(0) as usize, &b.str_or("name", ""), b.bool_or("on", true)).map(|_| done())),
+        (["gmod-remove"], true) => res(crate::gamemods::remove(s, b.i64_or("dir", 0).max(0) as usize, &b.str_or("name", "")).map(|_| done())),
+        (["ws-add"], true) => res(crate::gamemods::ws_add(s, &b.str_or("text", "")).map(|m| done().with("note", m))),
+        (["ws-edit"], true) => res(crate::gamemods::ws_edit(s, &b.str_or("id", ""), &b.str_or("op", "")).map(|_| done())),
+        (["firewall"], true) => {
+            if remote {
+                return err(400, "Only on the PC.");
+            }
+            let l: Vec<(String, i64)> = s.all_ports().iter().filter(|p| public_port(&p.name)).map(|p| (p.proto.clone(), p.port)).collect();
+            res(crate::sys::open_firewall(&s.name(), &l).map(|_| done().with("note", "Windows Firewall now lets players in. Your router still needs the ports forwarded.")))
+        }
+        (["mod-add"], true) => {
+            if remote {
+                return err(400, "Add mods on the PC.");
+            }
+            res(extras::add_mod(s, &b.str_or("folder", "mods"), std::path::Path::new(&b.str_or("path", ""))).map(|m| done().with("note", m)))
+        }
+        (["mod-remove"], true) => res(extras::remove_mod(s, &b.str_or("folder", "mods"), &b.str_or("file", "")).map(|_| done())),
+        (["jar-path"], true) => {
+            if remote {
+                return err(400, "Only on the PC.");
+            }
+            let p = std::path::PathBuf::from(b.str_or("path", ""));
+            res(std::fs::read(&p).map_err(|e| e.to_string()).and_then(|d| upload_jar(s, &p.file_name().unwrap_or_default().to_string_lossy(), &d)))
+        }
         (["play"], false) => ok(crate::launchers::play_info(app, s)),
         (["join-info"], false) => ok(Json::obj().with("text", crate::launchers::join_info(app, s))),
         (["instances"], false) => ok(crate::launchers::instances_json(app, &req.q("launcher"), s)),
@@ -702,9 +816,13 @@ fn server_api(app: &Arc<App>, s: &Arc<Server>, rest: &[&str], post: bool, req: &
             let which = b.str_or("which", "server");
             let d = match which.as_str() {
                 "backups" => s.backups_dir(),
-                "logs" => s.dir().join("logs"),
+                "logs" if s.is_mc() => s.dir().join("logs"),
                 "crash" => s.dir().join("crash-reports"),
-                "mods" => s.dir().join("mods"),
+                "mods" if s.is_mc() => s.dir().join("mods"),
+                "logs" if !s.is_mc() => s.dir(),
+                w if w.starts_with("gmod:") => crate::gamemods::folder(s, w[5..].parse().unwrap_or(0)).unwrap_or(s.dir()),
+                "mods" => crate::gamemods::folder(s, 0).unwrap_or(s.dir()),
+                "plugins" | "resourcepacks" | "datapacks" => s.dir().join(&which),
                 _ => s.dir(),
             };
             let _ = std::fs::create_dir_all(&d);
@@ -713,6 +831,12 @@ fn server_api(app: &Arc<App>, s: &Arc<Server>, rest: &[&str], post: bool, req: &
         }
         _ => err(404, "unknown endpoint"),
     }
+}
+
+/// Remote-console ports stay on this PC; everything else is what friends need.
+pub fn public_port(name: &str) -> bool {
+    let n = name.to_lowercase();
+    !["rcon", "telnet", "remote", "admin", "this pc only"].iter().any(|x| n.contains(x))
 }
 
 pub fn open_path(p: &str) {
@@ -740,7 +864,21 @@ fn lan_ips() -> Vec<String> {
 }
 
 fn update_profile(app: &Arc<App>, s: &Arc<Server>, b: &Json) -> Result<Json, String> {
-    if let Some(port) = b.get("port").and_then(|p| p.as_i64()) {
+    if let Some(Json::Obj(v)) = b.get("ports") {
+        for (_, x) in v {
+            if !(1..=65535).contains(&x.as_i64().unwrap_or(0)) {
+                return Err("Ports must be between 1 and 65535".into());
+            }
+        }
+        let mut p = s.profile.lock().unwrap();
+        if p.get("ports").is_none() {
+            p.set("ports", Json::obj());
+        }
+        for (k, x) in v {
+            p.get_mut("ports").unwrap().set(k, x.clone());
+        }
+    }
+    if let Some(port) = b.get("port").and_then(|p| p.as_i64()).filter(|_| s.is_mc()) {
         if !(1024..=65535).contains(&port) {
             return Err("Port must be between 1024 and 65535".into());
         }
@@ -750,7 +888,7 @@ fn update_profile(app: &Arc<App>, s: &Arc<Server>, b: &Json) -> Result<Json, Str
     }
     {
         let mut p = s.profile.lock().unwrap();
-        let keys = ["name", "order", "jar", "launch_type", "java", "min_ram_mb", "max_ram_mb", "jvm_args", "server_args", "mc_version", "loader", "auto_restart", "start_with_app", "teleport_commands", "crash_delay", "crash_max", "ingame_stop_restart", "stop_timeout", "rules", "rules_on_start", "low_priority"];
+        let keys = ["name", "order", "jar", "launch_type", "java", "min_ram_mb", "max_ram_mb", "jvm_args", "server_args", "mc_version", "loader", "auto_restart", "start_with_app", "teleport_commands", "crash_delay", "crash_max", "ingame_stop_restart", "stop_timeout", "rules", "rules_on_start", "low_priority", "exe_override"];
         for k in keys {
             if let Some(v) = b.get(k) {
                 p.set(k, v.clone());
@@ -774,6 +912,9 @@ fn update_profile(app: &Arc<App>, s: &Arc<Server>, b: &Json) -> Result<Json, Str
         }
     }
     s.save_profile();
+    if !s.is_mc() && !s.is_running() && crate::games::installed(s) {
+        crate::games::apply_configs(s);
+    }
     app.servers.lock().unwrap().sort_by_key(|x| x.order());
     Ok(done().with("profile", s.p()))
 }
@@ -818,6 +959,25 @@ fn new_server_upload(app: &Arc<App>, req: &Req) -> Result<Json, String> {
     Ok(done().with("id", id))
 }
 
+/// Make a Minecraft server from a .jar or server pack .zip on this PC.
+fn new_server_path(app: &Arc<App>, b: &Json) -> Result<Json, String> {
+    let p = std::path::PathBuf::from(b.str_or("path", ""));
+    if !p.is_file() {
+        return Err("Pick a file first".into());
+    }
+    let s = crate::newsrv::create(app, b)?;
+    let id = s.id.clone();
+    if b.str_or("kind", "") == "jar" {
+        let d = std::fs::read(&p).map_err(|e| e.to_string())?;
+        upload_jar(&s, &p.file_name().unwrap_or_default().to_string_lossy(), &d)?;
+    } else {
+        let tmp = std::env::temp_dir().join(format!("smithy-pack-{}.zip", util::now_ms()));
+        std::fs::copy(&p, &tmp).map_err(|e| e.to_string())?;
+        crate::newsrv::start_pack_zip(s, tmp);
+    }
+    Ok(done().with("id", id))
+}
+
 fn import_server(app: &Arc<App>, b: &Json) -> Result<Json, String> {
     let path = std::path::PathBuf::from(b.str_or("path", "").trim().trim_matches('"'));
     if !path.is_dir() {
@@ -835,6 +995,10 @@ fn import_server(app: &Arc<App>, b: &Json) -> Result<Json, String> {
     std::fs::create_dir_all(&root).map_err(|e| e.to_string())?;
     let mut prof = crate::server::default_profile(&name);
     prof.set("dir", path.to_string_lossy().into_owned());
+    let game = b.str_or("game", "minecraft");
+    if game != "minecraft" {
+        return import_game(app, b, &game, &path, &folder, root, prof);
+    }
     util::write_atomic(&root.join("smithy-rs.json"), prof.pretty().as_bytes())?;
     let props = path.join("server.properties");
     let clash = app.used_ports("").iter().any(|(p, _)| *p == 25565);
@@ -850,6 +1014,48 @@ fn import_server(app: &Arc<App>, b: &Json) -> Result<Json, String> {
     s.save_profile();
     app.servers.lock().unwrap().push(s);
     Ok(done().with("id", folder))
+}
+
+/// Adopt an existing server of another game: the folder may be the one with the program in it,
+/// or any folder above it.
+fn import_game(app: &Arc<App>, _b: &Json, game: &str, path: &std::path::Path, folder: &str, root: std::path::PathBuf, mut prof: Json) -> Result<Json, String> {
+    let g = crate::games::recipe(game).ok_or("Unknown game")?;
+    prof.set("game", game);
+    prof.set("server_args", "");
+    let mut ps = Json::obj();
+    for p in crate::games::ports_with(&g, &Json::Null, 0).iter().filter(|p| p.follows.is_none()) {
+        ps.set(&p.key, p.port);
+    }
+    prof.set("ports", ps);
+    util::write_atomic(&root.join("smithy-rs.json"), prof.pretty().as_bytes())?;
+    let s = Server::open(folder.to_string(), root.clone());
+    if !crate::games::installed(&s) {
+        // Look for the program by name and work back to the folder layout the recipe expects.
+        let want = crate::games::exe_path(&s, &g).unwrap_or_default();
+        let rel: Vec<String> = want.strip_prefix(s.dir()).unwrap_or(&want).components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect();
+        let mut files = vec![];
+        util::walk_files(path, &mut files);
+        let hit = files.into_iter().find(|f| f.file_name().map(|n| rel.last().map(|r| n.to_string_lossy().eq_ignore_ascii_case(r)).unwrap_or(false)).unwrap_or(false));
+        let Some(hit) = hit else {
+            let _ = std::fs::remove_dir_all(&root);
+            return Err(format!("{} isn't in that folder. Pick the folder the server is installed in.", rel.last().cloned().unwrap_or_default()));
+        };
+        let up: Vec<String> = hit.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect();
+        let same = up.iter().rev().zip(rel.iter().rev()).take_while(|(a, b)| a.eq_ignore_ascii_case(b)).count();
+        if same < rel.len() {
+            let _ = std::fs::remove_dir_all(&root);
+            return Err(format!("Found {}, but Server Smithy keeps this game as {}. Make a new server here instead, then copy your save files and configs into its folder.", hit.display(), rel.join("\\")));
+        }
+        let mut d = hit.clone();
+        for _ in 0..rel.len() {
+            d.pop();
+        }
+        s.profile.lock().unwrap().set("dir", d.to_string_lossy().into_owned());
+    }
+    s.save_profile();
+    app.servers.lock().unwrap().push(s);
+    app.servers.lock().unwrap().sort_by_key(|x| x.order());
+    Ok(done().with("id", folder.to_string()))
 }
 
 fn upload_jar(s: &Arc<Server>, name: &str, data: &[u8]) -> Result<Json, String> {

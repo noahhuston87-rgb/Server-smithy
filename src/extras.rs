@@ -71,8 +71,72 @@ fn config_roots(server: &Server) -> Vec<(String, PathBuf)> {
     v
 }
 
+/// Put a mod/plugin/pack file from this PC into a Minecraft server.
+pub fn add_mod(server: &Server, folder: &str, src: &Path) -> Result<String, String> {
+    if !["mods", "plugins", "resourcepacks", "datapacks"].contains(&folder) {
+        return Err("unknown folder".into());
+    }
+    let name = src.file_name().ok_or("Pick a file")?.to_string_lossy().into_owned();
+    let l = name.to_lowercase();
+    let need = if folder == "mods" || folder == "plugins" { ".jar" } else { ".zip" };
+    if !src.is_file() || !l.ends_with(need) {
+        return Err(format!("{} takes {} files.", folder, need));
+    }
+    let dir = if folder == "datapacks" { server.world_dir().join("datapacks") } else { server.dir().join(folder) };
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    std::fs::copy(src, dir.join(&name)).map_err(|e| format!("Couldn't copy {}: {}", name, e))?;
+    Ok(format!("Added {}. Restart the server to load it.", name))
+}
+pub fn remove_mod(server: &Server, folder: &str, file: &str) -> Result<(), String> {
+    if !["mods", "plugins", "resourcepacks", "datapacks"].contains(&folder) || file.is_empty() || file.contains(['/', '\\', ':']) || file.contains("..") {
+        return Err("bad name".into());
+    }
+    let dir = if folder == "datapacks" { server.world_dir().join("datapacks") } else { server.dir().join(folder) };
+    crate::appops::recycle(&dir.join(file))
+}
+
+/// Text settings files of any other game: the ones it ships plus the ones it writes.
+fn game_configs(server: &Server) -> Vec<String> {
+    let dir = server.dir();
+    let mut v: Vec<String> = vec![];
+    if let Some(g) = crate::games::of(server) {
+        for c in crate::games::arr(&g, "cfg") {
+            let p = crate::games::cfg_path(server, &g, c);
+            if let Ok(r) = p.strip_prefix(&dir) {
+                if p.is_file() {
+                    v.push(r.to_string_lossy().replace('\\', "/"));
+                }
+            }
+        }
+    }
+    let ext = [".ini", ".cfg", ".conf", ".config", ".json", ".json5", ".xml", ".yaml", ".yml", ".toml", ".txt", ".lua", ".properties", ".sii"];
+    for f in crate::games::changed_files(server) {
+        let l = f.to_lowercase();
+        let deep = f.matches('/').count() > 9;
+        if ext.iter().any(|e| l.ends_with(e)) && !deep && !v.contains(&f) && !l.contains("/steamapps/") && !l.contains("license") && std::fs::metadata(dir.join(&f)).map(|m| m.len() < 2 << 20).unwrap_or(false) {
+            v.push(f);
+        }
+        if v.len() > 1500 {
+            break;
+        }
+    }
+    v
+}
+
 pub fn configs(server: &Server, q: &str, hide_client: bool) -> Json {
     let dir = server.dir();
+    if !server.is_mc() {
+        let q = q.trim().to_lowercase();
+        return Json::Arr(
+            game_configs(server)
+                .into_iter()
+                .filter_map(|f| {
+                    let hits = if q.is_empty() || f.to_lowercase().contains(&q) { 0 } else { util::read_string(&dir.join(&f)).unwrap_or_default().to_lowercase().matches(&q).count().max(0) };
+                    if !q.is_empty() && hits == 0 && !f.to_lowercase().contains(&q) { None } else { Some(Json::obj().with("path", f).with("hits", hits as i64)) }
+                })
+                .collect(),
+        );
+    }
     let q = q.trim().to_lowercase();
     let mut out = vec![];
     for (_, root) in config_roots(server) {
@@ -109,6 +173,9 @@ fn safe_config(server: &Server, rel: &str) -> Result<PathBuf, String> {
     let rel = rel.replace('\\', "/");
     if rel.contains("..") || rel.starts_with('/') || rel.contains(':') {
         return Err("bad path".into());
+    }
+    if !server.is_mc() {
+        return if game_configs(server).contains(&rel) { Ok(server.dir().join(rel)) } else { Err("not a config file".into()) };
     }
     let ok = config_roots(server).iter().any(|(r, _)| rel.starts_with(&format!("{}/", r)));
     if !ok {
@@ -178,6 +245,11 @@ pub fn quick_list(app: &App, server: &Server) -> Json {
         }
         let who = parts.get(2).copied().unwrap_or("*");
         if who != "*" && !who.is_empty() && !who.split(',').any(|w| w.trim().to_lowercase() == name) {
+            continue;
+        }
+        // The stock buttons are Minecraft commands: other games get the ones that fit any server,
+        // and any you made for them by name.
+        if !server.is_mc() && who == "*" && parts[1].contains("cmd:") {
             continue;
         }
         v.push(Json::obj().with("line", i as i64).with("label", parts[0]).with("steps", parts[1]));
@@ -269,7 +341,62 @@ fn newest_crash(dir: &Path) -> Option<(String, i64)> {
     rd.flatten().map(|e| (e.file_name().to_string_lossy().into_owned(), util::mtime_secs(&e.path()))).max_by_key(|x| x.1)
 }
 
+/// Health checks for games other than Minecraft.
+fn diagnostics_game(server: &Server) -> Json {
+    let mut checks: Vec<Json> = vec![];
+    let mut add = |level: &str, title: String, detail: String| checks.push(Json::obj().with("level", level).with("ok", level == "ok").with("title", title).with("detail", detail));
+    let dir = server.dir();
+    let p = server.p();
+    if crate::games::installed(server) {
+        let t = p.i64_or("installed_at", 0);
+        add("ok", "Server installed".into(), if t > 0 { format!("Last updated {}", ago_words(util::now_secs() - t)) } else { String::new() });
+    } else if p.bool_or("needs_login", false) {
+        add("bad", "Needs a Steam sign-in".into(), "Steam only gives this server to accounts that own the game. Sign in to Steam, then press Update.".into());
+    } else {
+        add("bad", "Not installed".into(), "Press Install at the top of the server's page.".into());
+    }
+    let mut taken = false;
+    if !server.is_running() {
+        for x in server.all_ports() {
+            if x.proto != "tcp" && !crate::sys::udp_free(x.port) || x.proto != "udp" && !crate::sys::port_free(x.port) {
+                taken = true;
+                add("bad", format!("Port {} is taken", x.port), format!("Another program (or another server) is using it for \"{}\". Change it on the Launch tab.", x.name));
+            }
+        }
+    }
+    if !taken {
+        add("ok", format!("Port {}{}", server.port(), if server.is_running() { "" } else { " free" }), String::new());
+    }
+    if let Some(free) = disk_free_cached(&dir) {
+        add(if free < 10 * 1024 { "warn" } else { "ok" }, if free < 10 * 1024 { "Low disk space".into() } else { "Disk space".into() }, format!("{:.0} GB free", free as f64 / 1024.0));
+    }
+    backup_check(server, &mut add);
+    if let Some(m) = server.rt.lock().unwrap().last_exit.filter(|_| true).and_then(crate::doctor::exit_meaning) {
+        add("warn", "Last stop wasn't clean".into(), m.into());
+    }
+    let (_, lines) = server.console_since(0);
+    let mut errors: Vec<Json> = lines.iter().rev().filter(|l| { let u = l.to_lowercase(); (u.contains("error") || u.contains("exception") || u.contains("fatal")) && !u.contains("0 error") }).take(40).map(|l| Json::from(l.as_str())).collect();
+    errors.reverse();
+    let worst = if checks.iter().any(|c| c.str_or("level", "") == "bad") { "bad" } else if checks.iter().any(|c| c.str_or("level", "") == "warn") { "warn" } else { "ok" };
+    Json::obj().with("id", server.id.clone()).with("name", server.name()).with("game", server.game_name()).with("mc_version", "").with("status", server.status().as_str()).with("worst", worst).with("checks", Json::Arr(checks)).with("crash", Json::Null).with("errors", Json::Arr(errors))
+}
+
+fn backup_check(server: &Server, add: &mut dyn FnMut(&str, String, String)) {
+    let bl = crate::backups::list(server);
+    let bks = bl.get("backups").and_then(|b| b.as_arr()).cloned().unwrap_or_default();
+    match bks.first() {
+        Some(b) => {
+            let age = util::now_secs() - b.i64_or("time", 0);
+            add(if age > 3 * 86400 { "warn" } else { "ok" }, format!("Last backup {}", ago_words(age)), format!("{} backups, {}", bks.len(), bl.str_or("total_text", "")));
+        }
+        None => add("warn", "No backups yet".into(), "Turn on automatic backups on the Backups page.".into()),
+    }
+}
+
 pub fn diagnostics(server: &Server) -> Json {
+    if !server.is_mc() {
+        return diagnostics_game(server);
+    }
     let dir = server.dir();
     let p = server.p();
     let mut checks: Vec<Json> = vec![];
@@ -372,6 +499,7 @@ pub fn diagnostics(server: &Server) -> Json {
         .with("id", server.id.clone())
         .with("name", server.name())
         .with("mc_version", mc)
+        .with("game", server.game_name())
         .with("status", server.status().as_str())
         .with("worst", worst)
         .with("checks", Json::Arr(checks))
@@ -380,7 +508,7 @@ pub fn diagnostics(server: &Server) -> Json {
 }
 
 fn ago_words(secs: i64) -> String {
-    if secs < 60 { "just now".into() } else if secs < 3600 { format!("{} min ago", secs / 60) } else if secs < 86400 { format!("{} h {} min ago", secs / 3600, secs % 3600 / 60) } else { format!("{} days ago", secs / 86400) }
+    if secs < 60 { "just now".into() } else if secs < 3600 { format!("{} min ago", secs / 60) } else if secs < 86400 { format!("{} h {} min ago", secs / 3600, secs % 3600 / 60) } else { format!("{} day{} ago", secs / 86400, if secs < 172800 { "" } else { "s" }) }
 }
 
 pub fn diagnostics_all(app: &App) -> Json {
@@ -392,8 +520,9 @@ fn report(server: &Server) -> String {
     let d = diagnostics(server);
     let p = server.p();
     let mut r = format!(
-        "Server: {}\nMinecraft: {}  Loader: {}  Launch: {} ({})\nRAM: {}-{} MB  Java args: {}\nStatus: {}  Last exit code: {:?}\n\nChecks:\n",
+        "Server: {}\nGame: {}\nMinecraft: {}  Loader: {}  Launch: {} ({})\nRAM: {}-{} MB  Java args: {}\nStatus: {}  Last exit code: {:?}\n\nChecks:\n",
         server.name(),
+        server.game_name(),
         server.mc_version(),
         p.str_or("loader", "?"),
         p.str_or("launch_type", "auto"),
@@ -430,7 +559,7 @@ pub fn ask_claude(app: &App, server: &Server, question: &str) -> Result<String, 
         return Err("NO_KEY".into());
     }
     let model = app.setting("claude_model").as_str().filter(|m| !m.trim().is_empty()).unwrap_or("claude-sonnet-5-5").trim().to_string();
-    let system = "You are an expert Minecraft server administrator helping someone run Minecraft servers (vanilla, Paper, Fabric, Forge, NeoForge, modpacks) on a Windows PC with an app called Server Smithy. The app has tabs: Console, Launch & RAM (Java, RAM, launch type, server jar), Restarts, Mods (turn mods on/off), Mod Settings (config files), Game Rules, Players, Settings (server.properties), plus Backups, Diagnostics and Java pages in the sidebar. Explain in plain, friendly English for a non-expert, point to exact buttons in the app, keep it short, and give the single most likely fix first.";
+    let system = "You are an expert game server administrator helping someone run game servers (Minecraft and about 200 others) on a Windows PC with an app called Server Smithy. The report names the game. Servers for games other than Minecraft have tabs: Console, Launch (ports, start options, Update, Repair), Settings, Mods, Config files, Restarts. Minecraft servers have tabs: Console, Launch & RAM (Java, RAM, launch type, server jar), Restarts, Mods (turn mods on/off), Mod Settings (config files), Game Rules, Players, Settings (server.properties), plus Backups, Diagnostics and Java pages in the sidebar. Explain in plain, friendly English for a non-expert, point to exact buttons in the app, keep it short, and give the single most likely fix first.";
     let q = if question.trim().is_empty() { "What's wrong with this server and how do I fix it?" } else { question.trim() };
     let content = format!("{}\n\nDiagnostic report:\n{}", q, report(server));
     let body = Json::obj()

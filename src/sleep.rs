@@ -197,6 +197,9 @@ pub fn start_listener(server: Arc<Server>) {
 
 /// Called every second for running servers.
 pub fn tick(server: &Arc<Server>) {
+    if !server.is_mc() {
+        return; // sleep mode answers Minecraft's server list only
+    }
     let p = server.p();
     let (online_empty, empty_since, busy) = {
         let mut rt = server.rt.lock().unwrap();

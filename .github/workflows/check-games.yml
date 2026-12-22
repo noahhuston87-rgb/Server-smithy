@@ -1,0 +1,71 @@
+name: Check game servers
+
+# Installs and starts real game servers on Windows to see that the recipes still work.
+# Run it by hand (Actions > Check game servers), or push to the "check-games" branch.
+on:
+  workflow_dispatch:
+    inputs:
+      games:
+        description: Game ids separated by commas (tools/games_top.txt lists them)
+        default: valheim,terraria,project-zomboid
+  push:
+    branches: [check-games]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    outputs:
+      groups: ${{ steps.list.outputs.groups }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: check-${{ hashFiles('Cargo.lock') }}
+      - run: cargo build --release --features selftest
+      - uses: actions/upload-artifact@v4
+        with:
+          name: selftest
+          path: target/release/server-smithy.exe
+      - id: list
+        shell: python
+        env:
+          GAMES: ${{ inputs.games }}
+        run: |
+          import json, os
+          g = os.environ['GAMES']
+          rows = [x.strip() for x in (g.replace(',', '\n') if g else open('tools/ci/games.txt').read()).split('\n') if x.strip() and not x.startswith('#')]
+          open(os.environ['GITHUB_OUTPUT'], 'a').write('groups=' + json.dumps(rows) + '\n')
+
+  game:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      max-parallel: 18
+      matrix:
+        games: ${{ fromJson(needs.build.outputs.groups) }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: selftest
+      - shell: cmd
+        run: server-smithy.exe --home D:\smithy --selftest "${{ matrix.games }}"
+
+  access:
+    if: github.event_name == 'push'
+    runs-on: windows-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [0, 1, 2, 3, 4, 5]
+    steps:
+      - uses: actions/checkout@v4
+      - run: python tools/ci/steam_access.py ${{ matrix.part }} 6

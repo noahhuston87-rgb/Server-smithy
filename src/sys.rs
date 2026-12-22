@@ -152,3 +152,133 @@ pub fn set_start_with_windows(on: bool) -> Result<(), String> {
 pub fn port_free(port: i64) -> bool {
     std::net::TcpListener::bind(("0.0.0.0", port as u16)).is_ok()
 }
+
+// ---------------------------------------------------------------- closing servers
+/// Close a console program the polite way (Ctrl+C), then its windows.
+pub fn ask_to_close(pid: u32) {
+    if pid == 0 {
+        return;
+    }
+    #[cfg(windows)]
+    {
+        // Ctrl+C reaches every program on a console, so a helper copy of Server Smithy joins
+        // the server's console and sends it from there.
+        if let Ok(me) = std::env::current_exe() {
+            let mut c = Command::new(me);
+            c.args(["--ctrl-c", &pid.to_string()]);
+            hide_window(&mut c);
+            let _ = c.status();
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = Command::new("kill").args(["-INT", &pid.to_string()]).output();
+    }
+}
+
+/// Ask a program's windows to close (for servers that ignore Ctrl+C).
+pub fn close_windows(pid: u32) {
+    if cfg!(windows) && pid != 0 {
+        let mut c = Command::new("taskkill");
+        c.args(["/PID", &pid.to_string(), "/T"]);
+        hide_window(&mut c);
+        let _ = c.output();
+    }
+}
+
+pub fn kill_tree(pid: u32) {
+    if pid == 0 {
+        return;
+    }
+    let mut c = if cfg!(windows) {
+        let mut c = Command::new("taskkill");
+        c.args(["/PID", &pid.to_string(), "/T", "/F"]);
+        c
+    } else {
+        let mut c = Command::new("pkill");
+        c.args(["-KILL", "-P", &pid.to_string()]);
+        c
+    };
+    hide_window(&mut c);
+    let _ = c.output();
+}
+
+#[cfg(windows)]
+pub fn send_ctrl_c(pid: u32) -> i32 {
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn FreeConsole() -> i32;
+        fn AttachConsole(pid: u32) -> i32;
+        fn SetConsoleCtrlHandler(h: *const core::ffi::c_void, add: i32) -> i32;
+        fn GenerateConsoleCtrlEvent(ev: u32, group: u32) -> i32;
+    }
+    // SAFETY: plain Win32 calls on this short-lived helper's own console state.
+    unsafe {
+        FreeConsole();
+        if AttachConsole(pid) == 0 {
+            return 1;
+        }
+        SetConsoleCtrlHandler(core::ptr::null(), 1);
+        GenerateConsoleCtrlEvent(0, 0);
+        std::thread::sleep(std::time::Duration::from_millis(400));
+        FreeConsole();
+    }
+    0
+}
+#[cfg(not(windows))]
+pub fn send_ctrl_c(_pid: u32) -> i32 {
+    0
+}
+
+pub fn udp_free(port: i64) -> bool {
+    std::net::UdpSocket::bind(("0.0.0.0", port as u16)).is_ok()
+}
+
+/// Ports something on this PC is listening on: ("tcp"|"udp", port).
+pub fn listening() -> Vec<(String, i64)> {
+    let mut c = Command::new(if cfg!(windows) { "netstat" } else { "ss" });
+    c.args(if cfg!(windows) { vec!["-an"] } else { vec!["-Hlnutp"] });
+    hide_window(&mut c);
+    let Ok(o) = c.output() else { return vec![] };
+    let t = String::from_utf8_lossy(&o.stdout).into_owned();
+    t.lines()
+        .filter_map(|l| {
+            let v: Vec<&str> = l.split_whitespace().collect();
+            let proto = v.first()?.to_lowercase();
+            if !proto.starts_with("tcp") && !proto.starts_with("udp") {
+                return None;
+            }
+            if cfg!(windows) && proto.starts_with("tcp") && v.get(2).map(|r| !r.ends_with(":0")).unwrap_or(true) {
+                return None; // a connection, not a listener
+            }
+            let a = if cfg!(windows) { v.get(1)? } else { v.get(4)? };
+            Some((proto[..3].to_string(), a.rsplit(':').next()?.parse().ok()?))
+        })
+        .collect()
+}
+
+/// Let friends in: add inbound Windows Firewall rules (asks for administrator approval).
+pub fn open_firewall(name: &str, ports: &[(String, i64)]) -> Result<(), String> {
+    if !cfg!(windows) {
+        return Err("Only on Windows".into());
+    }
+    let safe: String = name.chars().filter(|c| c.is_ascii_alphanumeric() || " -_.".contains(*c)).collect();
+    let rule = format!("Server Smithy - {}", safe);
+    let mut cmds = vec![format!("netsh advfirewall firewall delete rule name=\"{}\"", rule)];
+    for p in ["udp", "tcp"] {
+        let mut l: Vec<String> = ports.iter().filter(|x| x.0 == p || x.0 == "both").map(|x| x.1.to_string()).collect();
+        l.sort();
+        l.dedup();
+        if !l.is_empty() {
+            cmds.push(format!("netsh advfirewall firewall add rule name=\"{}\" dir=in action=allow protocol={} localport={}", rule, p, l.join(",")));
+        }
+    }
+    let bat = std::env::temp_dir().join("smithy-firewall.cmd");
+    std::fs::write(&bat, format!("@echo off\r\n{}\r\nexit /b %errorlevel%\r\n", cmds.join("\r\n"))).map_err(|e| e.to_string())?;
+    let mut c = Command::new("powershell");
+    c.args(["-NoProfile", "-NonInteractive", "-Command", &format!("$p = Start-Process -FilePath '{}' -Verb RunAs -WindowStyle Hidden -Wait -PassThru; exit $p.ExitCode", bat.display().to_string().replace('\'', "''"))]);
+    hide_window(&mut c);
+    let o = c.output().map_err(|e| e.to_string())?;
+    let _ = std::fs::remove_file(&bat);
+    if o.status.success() { Ok(()) } else { Err("Windows didn't add the rule (administrator approval is needed).".into()) }
+}
