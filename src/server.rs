@@ -1109,7 +1109,7 @@ impl Server {
             self.game_ready();
         }
         // "Failed to load native lib: msvcr100.dll, Error Code: 126": some then just hang
-        if line.contains(".dll") && (line.contains("Error Code: 126") || line.contains("The specified module could not be found")) && self.status() == Status::Starting {
+        if (line.contains(".dll") && (line.contains("Error Code: 126") || line.contains("The specified module could not be found")) || line.starts_with("Failed to load jvm.dll")) && self.status() == Status::Starting {
             self.push_line(line);
             let me = self.clone();
             std::thread::spawn(move || {

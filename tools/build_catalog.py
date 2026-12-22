@@ -17,7 +17,7 @@ def rj(f):
     try: return json.loads(t)
     except ValueError: return json.loads(re.sub(r',\s*([\]}])', r'\1', t))
 def inc(v):
-    m = re.match(r'@IncludeJSON\[(.*)\]', v or '', re.I)
+    m = re.search(r'@IncludeJSON\[(.*)\]', v or '', re.I)
     if m: return rj(m.group(1))
     try: return json.loads(v) if v else []
     except ValueError: return []
@@ -25,7 +25,7 @@ def is_win(st): return st.get('UpdateSourcePlatform') in (None, '', 'All', 'Wind
 
 def unbrand(s, name):
     if not isinstance(s, str): return s
-    s = re.sub(r'https?://(www\.)?cubecoders\.com/AMP\S*', '', s)
+    s = re.sub(r'https?://(www\.)?cubecoders\.com/AMP[^\s<"\')]*', '', s)
     s = re.sub(r"\bAMP'?s\b", "Server Smithy's", s)
     return re.sub(r'\bAMP\b', 'Server Smithy', s)
 
@@ -38,7 +38,7 @@ def default(c):
     if re.search(r'powered (by|with) AMP|AMP[- ]Powered|My Amp Host|AMP Host', d, re.I):
         nm = re.search('name|host', c['FieldName'] + c['DisplayName'], re.I)
         return '{{$ServerName}}' if nm or len(d) < 60 else ''
-    d = re.sub(r'https?://(www\.)?cubecoders\.com/AMP\S*', '', d)
+    d = re.sub(r'https?://(www\.)?cubecoders\.com/AMP[^\s<"\')]*', '', d)
     d = re.sub(r'(Powered[-_ ]?By[-_ ]?AMP|AMP(?=[a-z_]*(?:Server|World|Game|Save|Host)))', 'Smithy', d)
     return re.sub(r'\bAMP\b', 'Smithy', d)
 
@@ -157,6 +157,15 @@ def main():
         for f in g['set']:
             if gid == 'eco' and f['k'] == 'AuthUserToken':
                 f['req'] = 1; f['h'] = 'Eco servers must be signed in to Strange Loop Games. Log in on https://play.eco/account, copy the server token and paste it here.'
+        if gid == 'hurtworld':   # already on the command line; a second time in the file binds the port twice
+            for f in g['set']:
+                if f['k'] in ('$GamePort', '$QueryPort'): f['np'] = 1
+        if gid == 'rimworld-together':
+            for x in g['stages']:
+                if x.get('d') == 'win-x64.zip': x['d'] = 'Server-win-x64.zip'
+            for f in g['set']:
+                if f['k'] == 'ReleaseVersion': f['h'] = 'Empty = the newest, which only works with RimWorld 1.7. If your players are on RimWorld 1.6, use 26.10.15.1. Everyone needs the matching mod version. Update the server after changing this.'; f['ph'] = '26.10.15.1'
+        if gid == 'insurgency': g['args'] = g['args'].replace('-console', '-game insurgency -console', 1)
         if gid == 'luanti':
             g['stages'].append({'n': 'Minetest Game', 'k': 'gitrepo', 'd': 'https://github.com/luanti-org/minetest_game', 't': '{{$FullBaseDir}}games/minetest_game'})
         for f in g['set']:
