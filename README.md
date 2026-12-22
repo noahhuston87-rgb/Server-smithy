@@ -24,7 +24,7 @@ Minecraft: Java Edition, Counter-Strike 2, DayZ (Stable), Rust, Palworld, ARK: S
 Pick a game, give the server a name, and press **Create and install**. Server Smithy downloads the server from Steam or its
 official site, sets it up, picks free ports and starts it.
 
-- **Steam sign-in.** Most servers download without an account. About 30 only go to accounts that own the game. For those, a window from
+- **Steam sign-in.** Most servers download without an account. 27 only go to accounts that own the game. For those, a window from
   Valve (SteamCMD) asks for your password and Steam Guard code. Server Smithy never sees them.
 - **Game updates.** *Update / repair* fetches new versions and missing files, and keeps your saves and settings.
 - **Tested so far.** An automatic test installed and started 147 of the 200 on a clean Windows PC; the list says which. The rest need an owned
