@@ -1,7 +1,9 @@
 # One job per line: a game id, or "minecraft:loader". Settings, mods and a line to look for
 # can follow: id;Setting=value;file=folder number:Name:text;ws=Workshop ids;want=console text
+# In a mod's text ` stands for " and ~ for ;
 minecraft:vanilla
 minecraft:paper
 minecraft:fabric
 minecraft:forge
 minecraft:neoforge
+rust;ModFramework=oxide;file=0:SmithyHello.cs:namespace Oxide.Plugins { [Info(`SmithyHello`, `Smithy`, `1.0.0`)] class SmithyHello : RustPlugin { void Init() { Puts(`SMITHY MOD RUNS`)~ } } };want=SMITHY MOD RUNS

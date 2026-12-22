@@ -486,6 +486,9 @@ pub fn find_javas() -> Vec<Json> {
     roots.push(PathBuf::from("/usr/lib/jvm"));
     // Javas downloaded by the old Server Smithy, and next to this program.
     roots.push(crate::app::default_home().join("java"));
+    if let Some(a) = crate::doctor::app() {
+        roots.push(a.home.join("java"));
+    }
     if let Some(d) = std::env::current_exe().ok().and_then(|e| e.parent().map(|p| p.to_path_buf())) {
         roots.push(d.join("java"));
     }

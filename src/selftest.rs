@@ -84,7 +84,7 @@ fn one(app: &Arc<App>, id: &str) -> Result<String, String> {
             let tmp = std::env::temp_dir().join(format!("smithy-mod-{}", crate::util::now_ms()));
             let f = tmp.join(name);
             std::fs::create_dir_all(f.parent().unwrap()).map_err(|e| e.to_string())?;
-            std::fs::write(&f, text.replace('`', "\"")).map_err(|e| e.to_string())?;
+            std::fs::write(&f, text.replace('`', "\"").replace('~', ";")).map_err(|e| e.to_string())?;
             println!("{}", crate::gamemods::add(&s, dir, &tmp.join(name.split('/').next().unwrap_or("")))?);
         }
         let need = crate::games::missing(&s);
