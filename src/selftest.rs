@@ -221,7 +221,10 @@ fn one(app: &Arc<App>, id: &str) -> Result<String, String> {
             let b = crate::games::base_dir(&s, &g);
             let l: Vec<String> = std::fs::read_dir(&b).into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().to_string()).take(60).collect();
             println!("[files] {}", l.join(" | "));
-            for d in [b.clone(), b.join(id), b.join("logs")] {
+            let mut dirs = vec![b.clone(), b.join(id), b.join("logs")];
+            // Unreal games: <Project>/Saved/Logs
+            dirs.extend(std::fs::read_dir(&b).into_iter().flatten().flatten().map(|e| e.path().join("Saved").join("Logs")));
+            for d in dirs {
                 for e in std::fs::read_dir(d).into_iter().flatten().flatten() {
                     let n = e.file_name().to_string_lossy().to_lowercase();
                     if n.ends_with(".log") || n == "log.txt" {

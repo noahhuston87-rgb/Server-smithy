@@ -220,13 +220,14 @@ def main():
                 if f['k'] == 'ReleaseVersion': f['h'] = 'Empty = the newest, which only works with RimWorld 1.7. If your players are on RimWorld 1.6, use 26.10.15.1. Everyone needs the matching mod version. Update the server after changing this.'; f['ph'] = '26.10.15.1'
         if gid in ('luanti', 'xonotic'): g['twin'] = 1   # only listen to Ctrl+C as console programs
         if gid == 'fistful-of-frags': g['exe'] = g['exe'].replace('srcds.exe', 'srcds_win64.exe'); g['exe2'] = ['295230/srcds.exe']
-        if gid == 'terraria' or re.search(r'srcds(_\w+)?\.exe$', g['exe']): g['con'] = 1   # read the console itself
+        if gid in ('terraria', 'contagion', 'nuclear-dawn') or re.search(r'srcds(_[\w{}]+)?\.exe$', g['exe']): g['con'] = 1   # read the console itself
         if gid == 'insurgency': g['exe'] = g['exe'].replace('srcds.exe', 'srcds_x64.exe'); g['exe2'] = ['237410/srcds.exe']
         if gid == 'insurgency':
             g['args'] = g['args'].replace('+map {{map}}', '+map {{map}} {{MapMode}}')
             g['set'].insert(0, {'k': 'MapMode', 'l': 'Mode for the first map', 't': 'enum', 'd': 'push', 'np': 1, 'h': 'Which mode the first map starts in. Not every map has every mode. For maps ending in _coop use Checkpoint, Hunt or Outpost.',
                                 'e': [[m, m.title()] for m in ('push', 'firefight', 'skirmish', 'occupy', 'ambush', 'strike', 'checkpoint', 'hunt', 'outpost')]})
         if gid == 'terraria': g['args'] += ' -noupnp'
+        if gid == 'wreckfest': g['args'] = g['args'].replace('--save-dir={{$FullBaseDir}}saved', '--save-dir=saved')   # always taken from its own folder
         if gid == 'luanti':
             g['stages'].append({'n': 'Minetest Game', 'k': 'gitrepo', 'd': 'https://github.com/luanti-org/minetest_game', 't': '{{$FullBaseDir}}games/minetest_game'})
         for f in g['set']:

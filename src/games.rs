@@ -617,7 +617,9 @@ pub fn save_settings(s: &Server, vals: &Json) -> Result<String, String> {
         }
     }
     s.save_profile();
-    let notes = apply_configs(s);
+    // Before the first install there's nothing to write into: a file made now would keep the game's
+    // own complete one from being put there. The install writes these settings afterwards.
+    let notes = if installed(s) || cfg!(test) { apply_configs(s) } else { vec![] };
     let mut m = if stage_change { "Saved. Press Update to download what changed.".to_string() } else if s.is_running() { "Saved. Restart the server for this to take effect.".into() } else { "Saved.".into() };
     for n in notes {
         m.push(' ');
