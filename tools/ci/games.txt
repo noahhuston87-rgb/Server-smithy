@@ -1,9 +1,30 @@
-# One job per line: a game id, or "minecraft:loader". Settings, mods and a line to look for
-# can follow: id;Setting=value;file=folder number:Name:text;ws=Workshop ids;want=console text
-# In a mod's text ` stands for " and ~ for ;
-minecraft:vanilla
-minecraft:paper
-minecraft:fabric
-minecraft:forge
-minecraft:neoforge
-rust;ModFramework=oxide;file=0:SmithyHello.cs:namespace Oxide.Plugins { [Info(`SmithyHello`, `Smithy`, `1.0.0`)] class SmithyHello : RustPlugin { void Init() { Puts(`SMITHY MOD RUNS`)~ } } };want=SMITHY MOD RUNS
+# Stop checks
+astro-colony
+beasts-of-bermuda
+blackwake
+day-of-dragons
+deadmatter
+deadpoly
+draconia
+exfil
+frozen-flame
+ground-branch
+longvinter
+mordhau
+night-of-the-dead
+nightingale
+no-one-survived
+smalland
+star-rupture
+sunkenland
+terratech-worlds
+the-riftbreaker
+theisle-evrima
+tower-unite
+voyagers-of-nera
+windrose
+space-engineers-torch
+mxbikes
+ragemp
+path-of-titans
+renegadex
