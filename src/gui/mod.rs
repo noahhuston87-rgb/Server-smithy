@@ -662,8 +662,9 @@ impl Gui {
         };
         let mc = s.bool_or("minecraft", true);
         let tabs: Vec<(&str, &str, bool)> = self.tabs_for(mc).into_iter().map(|(k, l)| (k, l, self.drafts.get(&format!("{}|{}", self.sel, k)).map(|d| !d.0.is_empty()).unwrap_or(false) || (k == "configs" && self.ui.cfg_owner == self.sel && self.ui.cfg_text != self.ui.cfg_orig))).collect();
+        let over = root.available_width() < 1020.0;
         if self.play_open {
-            self.play_drawer(root, &s);
+            if over { self.play_over(root, &s) } else { self.play_drawer(root, &s) }
         }
         egui::Panel::top("server-head").show_separator_line(false).frame(Frame::new().fill(BG).inner_margin(Margin { left: 28, right: 28, top: 20, bottom: 0 })).show(root, |ui| {
             self.header(ui, &s);

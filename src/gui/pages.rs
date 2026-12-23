@@ -720,8 +720,23 @@ impl Gui {
 
     // ---------------------------------------------------------------- join drawer
     pub fn play_drawer(&mut self, root: &mut Ui, s: &Json) {
+        let fr = Frame::new().fill(Color32::from_rgb(17, 18, 21)).stroke(Stroke::new(1.0, LINE)).inner_margin(Margin::same(18));
+        egui::Panel::right("join").exact_size(330.0).resizable(false).show_separator_line(false).frame(fr).show(root, |ui| self.drawer_body(ui, s));
+    }
+    /// The same drawer lying over the page, for small windows.
+    pub fn play_over(&mut self, root: &Ui, s: &Json) {
+        let r = root.max_rect();
+        let w = 330.0f32.min(r.width());
+        egui::Area::new(Id::unique("join-over")).order(Order::Middle).fixed_pos(pos2(r.right() - w, r.top())).show(root.ctx(), |ui| {
+            Frame::new().fill(Color32::from_rgb(17, 18, 21)).stroke(Stroke::new(1.0, LINE3)).shadow(Shadow { offset: [-6, 0], blur: 24, spread: 0, color: Color32::from_black_alpha(140) }).inner_margin(Margin::same(18)).show(ui, |ui| {
+                ui.set_width(w - 38.0);
+                ui.set_height(r.height() - 38.0);
+                self.drawer_body(ui, s);
+            });
+        });
+    }
+    fn drawer_body(&mut self, ui: &mut Ui, s: &Json) {
         let mc = s.bool_or("minecraft", true);
-        egui::Panel::right("join").exact_size(330.0).resizable(false).show_separator_line(false).frame(Frame::new().fill(Color32::from_rgb(17, 18, 21)).stroke(Stroke::new(1.0, LINE)).inner_margin(Margin::same(18))).show(root, |ui| {
             ui.horizontal(|ui| {
                 ui.label(RichText::new("JOIN").family(display()).size(13.0));
                 right(ui, |ui| {
@@ -799,7 +814,6 @@ impl Gui {
                     });
                 }
             });
-        });
     }
     fn join_minecraft(&mut self, ui: &mut Ui, i: &Json) {
         ui.add_space(14.0);

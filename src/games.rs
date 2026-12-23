@@ -369,6 +369,7 @@ pub fn apply_configs(s: &Server) -> Vec<String> {
     let mut texts: BTreeMap<PathBuf, (String, String)> = BTreeMap::new(); // path -> (before, now)
     let mut done: Vec<(String, String)> = vec![];
     let applied = s.p().get("gs_applied").cloned().unwrap_or_else(Json::obj);
+    let mut named = s.p().get("named").cloned().unwrap_or_else(Json::obj);
     for f in arr(&g, "set") {
         let k = f.str_or("k", "");
         let Some(c) = file_of(s, &g, f) else { continue };
@@ -395,7 +396,10 @@ pub fn apply_configs(s: &Server) -> Vec<String> {
             continue;
         }
         // A config that ships with the game has the maker's server name in it
-        let theirs = f.str_or("d", "").contains("{{$ServerName") && s.p().i64_or("last_start", 0) == 0 && applied.get(&k).is_none();
+        let theirs = f.str_or("d", "").contains("{{$ServerName") && s.p().i64_or("last_start", 0) == 0 && applied.get(&k).is_none() && !named.bool_or(&k, false);
+        if theirs {
+            named.set(&k, true);
+        }
         let missing = (cur.is_none() || stock || theirs) && f.get("d").is_some();
         if !(managed || changed || missing) {
             continue;
@@ -525,6 +529,7 @@ pub fn apply_configs(s: &Server) -> Vec<String> {
             a.set(&k, v);
         }
         p.set("gs_applied", a);
+        p.set("named", named);
         p.set("tpl_hash", hashes);
     }
     s.save_profile();
