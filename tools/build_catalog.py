@@ -52,7 +52,6 @@ SEEN = set(open(os.path.join(HERE, 'ci', 'seen_running.txt')).read().split())
 HUB = {
     'valheim': {'site': 'thunderstore', 'key': 'valheim', 'need': {'bepinex_install': 'true'}},
     'v-rising': {'site': 'thunderstore', 'key': 'v-rising', 'need': {'BepInExEnabled': 'true'}},
-    'stationeers': {'site': 'thunderstore', 'key': 'stationeers', 'need': {'InstallBepInEx': 'true'}},
     'nuclear-option': {'site': 'thunderstore', 'key': 'nuclear-option', 'need': {'InstallBepInEx': 'true'}},
     'titanfall2': {'site': 'thunderstore', 'key': 'northstar'},
     'rust': {'site': 'umod', 'key': 'rust', 'need': {'ModFramework': 'oxide'}},
@@ -221,7 +220,7 @@ def main():
                 if f['k'] == 'ReleaseVersion': f['h'] = 'Empty = the newest, which only works with RimWorld 1.7. If your players are on RimWorld 1.6, use 26.10.15.1. Everyone needs the matching mod version. Update the server after changing this.'; f['ph'] = '26.10.15.1'
         if gid in ('luanti', 'xonotic'): g['twin'] = 1   # only listen to Ctrl+C as console programs
         if gid == 'fistful-of-frags': g['exe'] = g['exe'].replace('srcds.exe', 'srcds_win64.exe'); g['exe2'] = ['295230/srcds.exe']
-        if gid in ('insurgency', 'terraria'): g['con'] = 1   # read the console itself
+        if gid == 'terraria' or re.search(r'srcds(_\w+)?\.exe$', g['exe']): g['con'] = 1   # read the console itself
         if gid == 'insurgency': g['exe'] = g['exe'].replace('srcds.exe', 'srcds_x64.exe'); g['exe2'] = ['237410/srcds.exe']
         if gid == 'insurgency':
             g['args'] = g['args'].replace('+map {{map}}', '+map {{map}} {{MapMode}}')

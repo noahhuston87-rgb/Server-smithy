@@ -178,16 +178,66 @@ pub fn ask_to_close(pid: u32) -> bool {
     }
 }
 
-/// Titles of the windows a program shows (a server shouldn't show any).
-#[cfg(feature = "selftest")]
-pub fn visible_windows(pid: u32) -> Vec<String> {
-    if !cfg!(windows) {
-        return vec![];
+/// Servers run in the background: hide any window they open. An error box is different, the
+/// server waits behind it for a click that never comes. Returns what such a box says.
+#[cfg(windows)]
+pub fn tidy_windows(pid: u32) -> Option<String> {
+    use core::ffi::c_void;
+    type H = *mut c_void;
+    #[link(name = "user32")]
+    extern "system" {
+        fn EnumWindows(f: extern "system" fn(H, isize) -> i32, l: isize) -> i32;
+        fn EnumChildWindows(p: H, f: extern "system" fn(H, isize) -> i32, l: isize) -> i32;
+        fn GetWindowThreadProcessId(h: H, pid: *mut u32) -> u32;
+        fn IsWindowVisible(h: H) -> i32;
+        fn ShowWindow(h: H, how: i32) -> i32;
+        fn GetClassNameW(h: H, b: *mut u16, n: i32) -> i32;
+        fn GetWindowTextW(h: H, b: *mut u16, n: i32) -> i32;
     }
-    let mut c = Command::new("powershell");
-    c.args(["-NoProfile", "-NonInteractive", "-Command", &format!("Get-Process -Id {} -ErrorAction SilentlyContinue | Where-Object MainWindowHandle -ne 0 | ForEach-Object {{ '[' + $_.MainWindowTitle + ']' }}", pid)]);
-    hide_window(&mut c);
-    c.output().map(|o| String::from_utf8_lossy(&o.stdout).lines().map(|x| x.to_string()).collect()).unwrap_or_default()
+    struct Seen { pid: u32, said: Option<String> }
+    fn text(h: H, class: bool) -> String {
+        let mut b = [0u16; 512];
+        // SAFETY: the buffer's own length is passed along.
+        let n = unsafe { if class { GetClassNameW(h, b.as_mut_ptr(), 512) } else { GetWindowTextW(h, b.as_mut_ptr(), 512) } };
+        String::from_utf16_lossy(&b[..n.max(0) as usize])
+    }
+    extern "system" fn child(h: H, l: isize) -> i32 {
+        if text(h, true) == "Static" {
+            let t = text(h, false);
+            // SAFETY: `l` is the String below, alive for the whole call.
+            unsafe { (*(l as *mut String)).push_str(&format!(" {}", t.trim())) };
+        }
+        1
+    }
+    extern "system" fn each(h: H, l: isize) -> i32 {
+        // SAFETY: `l` is the Seen below, alive for the whole call.
+        unsafe {
+            let s = &mut *(l as *mut Seen);
+            let mut p = 0;
+            GetWindowThreadProcessId(h, &mut p);
+            if p != s.pid || IsWindowVisible(h) == 0 {
+                return 1;
+            }
+            if text(h, true) == "#32770" {
+                let mut t = String::new();
+                EnumChildWindows(h, child, &mut t as *mut String as isize);
+                s.said = Some(format!("{}:{}", text(h, false), t).replace(['\r', '\n'], " "));
+            } else {
+                ShowWindow(h, 0);
+            }
+        }
+        1
+    }
+    let mut s = Seen { pid, said: None };
+    if pid != 0 {
+        // SAFETY: the callback only uses `s` during this call.
+        unsafe { EnumWindows(each, &mut s as *mut Seen as isize) };
+    }
+    s.said
+}
+#[cfg(not(windows))]
+pub fn tidy_windows(_pid: u32) -> Option<String> {
+    None
 }
 
 /// Ctrl+Break instead of Ctrl+C.

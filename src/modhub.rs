@@ -242,7 +242,8 @@ fn newest(s: &Server, src: &Source, id: &str) -> Result<Pick, String> {
         "vintage" => {
             let j = get_json(&format!("https://mods.vintagestory.at/api/mod/{}", id), &[])?;
             let m = j.get("mod").ok_or("That mod isn't there anymore.")?;
-            let r = arr(m, "releases").first().ok_or("That mod has no download.")?;
+            let l = arr(m, "releases");
+            let r = l.iter().find(|r| !["-pre", "-rc", "-dev", "-beta"].iter().any(|x| r.str_or("modversion", "").contains(x))).or(l.first()).ok_or("That mod has no download.")?;
             let f = r.str_or("mainfile", "");
             Ok(Pick { title: m.str_or("name", id), version: r.str_or("modversion", ""), url: if f.starts_with("http") { f } else { format!("https://mods.vintagestory.at/{}", f.trim_start_matches('/')) }, file: r.str_or("filename", "mod.zip"), needs: vec![], dir: 0 })
         }

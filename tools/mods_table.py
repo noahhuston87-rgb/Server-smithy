@@ -70,7 +70,7 @@ MODS = {
  'stardew-valley': D(['SMAPI mods', 'Mods', '', 'zip'], note='Players need SMAPI and usually the same mods.'),
  'starbound': D(['Mods', 'mods', '.pak', 'zip'], ws={'kind': 'folder', 'app': 211820, 'to': 'mods', 'name': '', 'site': 'steam', 'login': 1}),
  'eco': D(['Mods', 'Mods', '.dll .cs', 'merge'], note='Most Eco mods are zips with a Mods folder inside; Server Smithy unpacks them into place.'),
- 'stationeers': D(BEP, opts=['InstallBepInEx'], note='Find mods turns BepInEx on by itself.'), 'nuclear-option': D(BEP, opts=['InstallBepInEx'], note='Find mods turns BepInEx on by itself.'),
+ 'stationeers': D(BEP, opts=['InstallBepInEx']), 'nuclear-option': D(BEP, opts=['InstallBepInEx'], note='Find mods turns BepInEx on by itself.'),
  'avorion': D(['Mods', 'mods', '', 'zip'], note='Also list the mod in the galaxy\'s modconfig.lua.'),
  'openttd': D(['NewGRFs', 'newgrf', '.grf .tar', 'file'], ['AIs', 'ai', '.tar', 'file'], ['Game scripts', 'game', '.tar', 'file']),
  'rising-storm2-vietnam': D(), 'killing-floor': D(['Mutators', 'System', '.u .ucl .int', 'file'], ['Maps', 'Maps', '.rom', 'file']),

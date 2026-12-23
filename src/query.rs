@@ -169,6 +169,13 @@ pub fn minecraft(addr: &str, port: i64) -> Option<Live> {
     })
 }
 
+/// This PC's own address on its network. Some servers don't listen on 127.0.0.1.
+fn lan_ip() -> Option<String> {
+    let u = UdpSocket::bind("0.0.0.0:0").ok()?;
+    u.connect("192.0.2.1:9").ok()?; // sends nothing, only picks the route
+    Some(u.local_addr().ok()?.ip().to_string())
+}
+
 /// Ask a server of ours. Tries the port that answered last time first.
 pub fn of(s: &Server, wait_ms: u64) -> Option<Live> {
     if s.is_mc() {
@@ -183,7 +190,8 @@ pub fn of(s: &Server, wait_ms: u64) -> Option<Live> {
         .collect();
     ports.sort();
     ports.dedup_by_key(|p| p.1);
-    ports.iter().take(5).find_map(|p| a2s("127.0.0.1", p.1, wait_ms))
+    let lan = lan_ip();
+    ports.iter().take(5).find_map(|p| a2s("127.0.0.1", p.1, wait_ms).or_else(|| a2s(lan.as_deref()?, p.1, wait_ms)))
 }
 
 /// Keeps every running game server's player count fresh.

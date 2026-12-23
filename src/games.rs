@@ -394,7 +394,9 @@ pub fn apply_configs(s: &Server) -> Vec<String> {
         if strict && cur.is_none() {
             continue;
         }
-        let missing = (cur.is_none() || stock) && f.get("d").is_some();
+        // A config that ships with the game has the maker's server name in it
+        let theirs = f.str_or("d", "").contains("{{$ServerName") && s.p().i64_or("last_start", 0) == 0 && applied.get(&k).is_none();
+        let missing = (cur.is_none() || stock || theirs) && f.get("d").is_some();
         if !(managed || changed || missing) {
             continue;
         }

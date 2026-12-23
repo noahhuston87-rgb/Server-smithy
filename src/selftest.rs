@@ -201,9 +201,8 @@ fn one(app: &Arc<App>, id: &str) -> Result<String, String> {
             std::thread::sleep(Duration::from_secs(3));
         }
         let live = live.map(|l| format!("answers players on {}: \"{}\" {}/{} {}", l.port, l.name, l.players, l.max, l.map)).unwrap_or("no answer to a player query".into());
-        let win = crate::sys::visible_windows(s.rt.lock().unwrap().pid);
-        if !win.is_empty() {
-            println!("[window] {}", win.join(" | "));
+        if s.status() != Status::Running {
+            return Err("came up, then stopped by itself".into());
         }
         let open: Vec<String> = crate::sys::listening().into_iter().filter(|l| s.all_ports().iter().any(|p| p.port == l.1)).map(|l| format!("{}/{}", l.0, l.1)).collect();
         let t = Instant::now();

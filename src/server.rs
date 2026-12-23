@@ -1007,6 +1007,9 @@ impl Server {
                 if !me.is_mc() && polite && windows_at != 0 && i == 48 {
                     crate::sys::ask_harder(pid);
                 }
+                if !me.is_mc() && !polite && i == 100 {
+                    crate::sys::ask_harder(pid);
+                }
                 if !me.is_mc() && i == windows_at {
                     crate::sys::close_windows(pid);
                 }
@@ -1062,6 +1065,23 @@ impl Server {
             let pat = crate::games::expand(self, &g, &tail);
             std::thread::spawn(move || me.follow_log(pat, started));
         }
+        let me = self.clone();
+        std::thread::spawn(move || {
+            // Most windows come up early, error boxes at any time
+            for n in 0u64.. {
+                std::thread::sleep(Duration::from_millis(if n < 120 { 500 } else { 5000 }));
+                let pid = { let rt = me.rt.lock().unwrap(); if rt.started_at != started || rt.pid == 0 { return } rt.pid };
+                if let Some(t) = crate::sys::tidy_windows(pid) {
+                    if me.rt.lock().unwrap().stop_requested {
+                        crate::sys::kill_tree(pid);
+                        return;
+                    }
+                    me.note(&format!("The server stopped at an error box. {}", t));
+                    crate::sys::kill_tree(pid);
+                    return;
+                }
+            }
+        });
         // No "ready" line, or a changed one: it's up once its port is open, or after a while.
         let me = self.clone();
         let has_ready = !g.str_or("ready", "").is_empty();
