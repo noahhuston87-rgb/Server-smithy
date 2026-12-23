@@ -541,7 +541,7 @@ impl Gui {
             ui.vertical(|ui| {
                 ui.set_width(w);
                 ui.spacing_mut().item_spacing.y = 0.0;
-                ui.add_space(3.0);
+                ui.add_space(if file == name { 11.0 } else { 3.0 });
                 ui.add(Label::new(if *on { b(name) } else { b(name).color(FAINT) }).truncate());
                 if file != name {
                     ui.add(Label::new(small(file).size(12.5).color(FAINT)).truncate());
@@ -663,6 +663,7 @@ impl Gui {
             });
         }
         // Files
+        let known: Vec<Json> = self.bus.get(&self.path("hub-info"), 6000).map(|j| games::arr(&j, "mods").to_vec()).unwrap_or_default();
         let drop = dropped(ui);
         let dirs = m.get("dirs").and_then(|x| x.as_arr()).cloned().unwrap_or_default();
         let mut rects = vec![];
@@ -698,7 +699,8 @@ impl Gui {
                     for f in files {
                         let name = f.str_or("name", "");
                         let mut on = f.bool_or("on", true);
-                        self.file_row(ui, &mut on, &name, &name, &f.str_or("size_text", ""), |g, w| match w {
+                        let title = known.iter().find(|k| k.i64_or("dir", 0) == n as i64 && games::arr(k, "files").iter().any(|x| x.as_str() == Some(name.as_str()))).map(|k| format!("{} {}", k.str_or("title", ""), k.str_or("version", ""))).unwrap_or_else(|| name.clone());
+                        self.file_row(ui, &mut on, &title, &name, &f.str_or("size_text", ""), |g, w| match w {
                             None => {
                                 let (p, nm) = (g.path("gmod-remove"), name.clone());
                                 g.dialogs.push(Dialog::confirm("Remove this mod?", &format!("{} moves to the Recycle Bin.", name), "Remove", true, move |g| g.act(&p, Json::obj().with("dir", n as i64).with("name", nm), "Removed")));

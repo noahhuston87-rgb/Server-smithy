@@ -8,7 +8,7 @@
 """
 SM = lambda g, extra=(): {'dirs': [['SourceMod plugins', g + '/addons/sourcemod/plugins', '.smx', 'file'], ['Addons', g + '/addons', '.vpk .vdf', 'merge'], ['Maps', g + '/maps', '.bsp .nav', 'file']] + list(extra),
       'note': 'Turn on Metamod + SourceMod under Mod loader and press Update first; plugins (.smx) need them.'}
-GS = lambda g: {'dirs': [['AMX Mod X plugins', g + '/addons/amxmodx/plugins', '.amxx', 'file'], ['Maps', g + '/maps', '.bsp', 'file']], 'opts': ['InstallMetamod', 'InstallAMXModX'], 'note': 'Plugins need Metamod and AMX Mod X: turn both on under Mod loader and press Update.'}
+GS = lambda g: {'dirs': [['AMX Mod X plugins', g + '/addons/amxmodx/plugins', '.amxx', 'file'], ['Maps', g + '/maps', '.bsp', 'file']], 'opts': ['InstallMetamod', 'InstallAMXModX'], 'note': 'Plugins need Metamod and AMX Mod X: turn both on under Mod support.'}
 def D(*dirs, note='', ws=None, opts=()):
     o = {'dirs': [list(d) for d in dirs]}
     if note: o['note'] = note
@@ -19,13 +19,13 @@ def ids(app, key, sep=',', on=(), site='steam', **x): return dict({'kind': 'ids'
 def one(app, key): return {'kind': 'one', 'app': app, 'set': key, 'site': 'steam'}
 BEP = ['BepInEx plugins', 'BepInEx/plugins', '.dll', 'zip']
 MODS = {
- 'counter-strike2': D(['CounterStrikeSharp plugins', 'game/csgo/addons/counterstrikesharp/plugins', '.dll', 'zip'], ['Addons', 'game/csgo/addons', '.vdf', 'merge'], note='Plugins need Metamod and CounterStrikeSharp: turn both on under Mod loader and press Update.', ws=one(730, 'host_workshop_collection'), opts=['InstallMetamod', 'InstallCSSharp']),
+ 'counter-strike2': D(['CounterStrikeSharp plugins', 'game/csgo/addons/counterstrikesharp/plugins', '.dll', 'zip'], ['Addons', 'game/csgo/addons', '.vdf', 'merge'], note='Plugins need Metamod and CounterStrikeSharp: turn both on under Mod support.', ws=one(730, 'host_workshop_collection'), opts=['InstallMetamod', 'InstallCSSharp']),
  'dayz-original': D(note='Players need the same mods; the DayZ launcher sets them up when they join. DayZ mods need the Steam account you sign in with to own DayZ.', ws={'kind': 'folder', 'app': 221100, 'to': '', 'name': '@', 'keys': 'keys', 'set': 'mod', 'sep': ';', 'site': 'steam', 'login': 1}),
- 'rust': D(['Oxide plugins', 'oxide/plugins', '.cs', 'file'], ['Carbon plugins', 'carbon/plugins', '.cs', 'file'], note='Choose uMod/Oxide or Carbon under Mod loader and press Update first. Plugins load while the server runs - no restart needed.', opts=['ModFramework']),
+ 'rust': D(['Oxide plugins', 'oxide/plugins', '.cs', 'file'], ['Carbon plugins', 'carbon/plugins', '.cs', 'file'], note='Plugins load while the server runs, no restart needed. Pick Oxide or Carbon under Mod support; Find mods turns Oxide on by itself.', opts=['ModFramework']),
  'palworld': D(['Pak mods', 'Pal/Content/Paks/~mods', '.pak .ucas .utoc', 'merge'], ['LogicMods (blueprint)', 'Pal/Content/Paks/LogicMods', '.pak .ucas .utoc', 'merge'], ['UE4SS Lua mods', 'Pal/Binaries/Win64/ue4ss/Mods', '.lua', 'zip'], note='Lua and LogicMods need UE4SS unpacked into Pal/Binaries/Win64.', opts=['bGlobalEnableMod']),
  'ark-sa': D(note='Add mods by their CurseForge project ID. The server downloads them when it starts.', ws=ids(83374, 'modslist', ',', ['mods'], 'curseforge')),
  'ark-se': D(note='Add mods by Workshop link. ARK downloads them when it starts.', ws=ids(346110, 'GameModIds', ',', force={'automanagedmods': '-automanagedmods '})),
- 'valheim': D(BEP, note='Turn on BepInEx under Mod loader and press Update first. Most Valheim mods must also be installed by every player.', opts=['bepinex_install']),
+ 'valheim': D(BEP, note='Most Valheim mods must also be installed by every player. Find mods turns BepInEx on by itself.', opts=['bepinex_install']),
  'garrys-mod': D(['Addons (folders)', 'garrysmod/addons', '.gma', 'zip'], ['Maps', 'garrysmod/maps', '.bsp .nav', 'file'], note='Easiest way: put your addons in a Workshop collection and add the collection here.', ws=one(4000, 'host_workshop_collection')),
  'project-zomboid': D(['Local mods', 'Zomboid/mods', '', 'zip'], ws={'kind': 'zomboid', 'app': 108600, 'set': 'WorkshopItems', 'set2': 'Mods', 'sep': ';', 'site': 'steam'}),
  'seven-days-to-die': D(['Mods', 'Mods', '.dll', 'zip'], note='Each mod is a folder with a ModInfo.xml. Modded servers must have EasyAntiCheat turned off (EAC setting).'),
@@ -42,7 +42,7 @@ MODS = {
  'factorio': D(['Mods', 'mods', '.zip', 'file'], note='Drop in mod .zip files from mods.factorio.com as they are. Players are offered the same mods when they join.'),
  'arma3': D(['Missions', 'mpmissions', '.pbo', 'file'], ['Server keys', 'keys', '.bikey', 'file'], note='Players need the same mods. Workshop downloads need the Steam account you sign in with to own Arma 3.', ws={'kind': 'folder', 'app': 107410, 'to': '', 'name': '@', 'keys': 'keys', 'set': 'mod', 'sep': ';', 'site': 'steam', 'login': 1}),
  'arma2': D(['Missions', 'mpmissions', '.pbo', 'file'], ['Mod folders (@name)', '', '', 'zip'], note='List mod folders in the Load Mods setting.'),
- 'v-rising': D(BEP, note='Turn on BepInEx under Mod loader and press Update first.', opts=['BepInExEnabled']),
+ 'v-rising': D(BEP, note='Find mods turns BepInEx on by itself.', opts=['BepInExEnabled']),
  'squad-dedicated-server': D(ws={'kind': 'folder', 'app': 393380, 'to': 'SquadGame/Plugins/Mods', 'name': '', 'site': 'steam'}),
  'post-scriptum': D(ws={'kind': 'folder', 'app': 736220, 'to': 'PostScriptum/Plugins/Mods', 'name': '', 'site': 'steam'}),
  'conan-exiles-enhanced': D(['Pak mods', 'ConanSandbox/Mods', '.pak', 'file'], ws={'kind': 'conan', 'app': 440900, 'to': 'ConanSandbox/Mods', 'site': 'steam'}, note='Load order is the order of the list. Players are asked to get the same mods when they join.'),
@@ -70,7 +70,7 @@ MODS = {
  'stardew-valley': D(['SMAPI mods', 'Mods', '', 'zip'], note='Players need SMAPI and usually the same mods.'),
  'starbound': D(['Mods', 'mods', '.pak', 'zip'], ws={'kind': 'folder', 'app': 211820, 'to': 'mods', 'name': '', 'site': 'steam', 'login': 1}),
  'eco': D(['Mods', 'Mods', '.dll .cs', 'merge'], note='Most Eco mods are zips with a Mods folder inside; Server Smithy unpacks them into place.'),
- 'stationeers': D(BEP, opts=['InstallBepInEx'], note='Turn on BepInEx under Mod loader and press Update first.'), 'nuclear-option': D(BEP, opts=['InstallBepInEx'], note='Turn on BepInEx under Mod loader and press Update first.'),
+ 'stationeers': D(BEP, opts=['InstallBepInEx'], note='Find mods turns BepInEx on by itself.'), 'nuclear-option': D(BEP, opts=['InstallBepInEx'], note='Find mods turns BepInEx on by itself.'),
  'avorion': D(['Mods', 'mods', '', 'zip'], note='Also list the mod in the galaxy\'s modconfig.lua.'),
  'openttd': D(['NewGRFs', 'newgrf', '.grf .tar', 'file'], ['AIs', 'ai', '.tar', 'file'], ['Game scripts', 'game', '.tar', 'file']),
  'rising-storm2-vietnam': D(), 'killing-floor': D(['Mutators', 'System', '.u .ucl .int', 'file'], ['Maps', 'Maps', '.rom', 'file']),

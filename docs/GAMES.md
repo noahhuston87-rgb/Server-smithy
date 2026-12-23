@@ -122,7 +122,7 @@ No test had a player join. 147 games are "yes" today.
 | 108 | DeadPoly | Survival |  |  | yes |
 | 109 | Dead Matter | Survival |  |  | yes |
 | 110 | Survive the Nights | Survival |  |  | yes |
-| 111 | Path of Titans | Survival | yes |  |  |
+| 111 | Path of Titans | Survival | yes |  | needs your key |
 | 112 | Beasts of Bermuda | Survival |  |  | yes |
 | 113 | Day of Dragons | Survival |  |  | yes |
 | 114 | Draconia | Survival |  |  | yes |

@@ -10,3 +10,4 @@ romestead
 runescape-dragonwilds
 scp-secret-laboratory
 swords-n-magic-and-stuff
+path-of-titans

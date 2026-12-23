@@ -900,6 +900,7 @@ impl Gui {
                     self.select(v[1]);
                     self.tab = v[2].into();
                     self.play_open = v.get(3) == Some(&"join");
+                    self.ui.mod_view = if v.get(3) == Some(&"find") { "find".into() } else { String::new() };
                     if v.get(3) == Some(&"delete") {
                         self.dialogs.push(dialogs::Dialog::Delete { id: v[1].into(), name: v[1].into(), up: false, typed: String::new(), keep: true });
                     }

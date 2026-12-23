@@ -2,7 +2,7 @@ name: Build & release
 
 on:
   push:
-    branches: [main]
+    branches: [main, v4]
   pull_request:
   workflow_dispatch:
   # Publishing a release on GitHub (Releases -> Draft a new release) builds the
@@ -43,7 +43,7 @@ jobs:
         timeout-minutes: 6
         env:
           SMITHY_SHOTS: ${{ github.workspace }}\shots
-          SMITHY_SCREENS: home,new,new:valheim,new:minecraft,s:Vikings:gset,s:Vikings:gmods,s:Berk:launch,settings
+          SMITHY_SCREENS: home,new,new:valheim,new:minecraft,s:Vikings:gset,s:Vikings:gmods,s:Vikings:gmods:find,s:Vikings:console:join,s:Berk:launch,settings
           SMITHY_WAIT: 40
         run: |
           python tools/ci/sample_servers.py D:\sample
@@ -62,7 +62,7 @@ jobs:
           python -m pip install -q pillow
           python tools/ci/print_shots.py shots
           if (-not $ok) { throw "The window didn't finish" }
-          if ((Get-ChildItem shots -Filter *.png).Count -lt 8) { throw "Some screens are missing" }
+          if ((Get-ChildItem shots -Filter *.png).Count -lt 10) { throw "Some screens are missing" }
 
       - uses: actions/upload-artifact@v4
         if: always()
@@ -99,6 +99,38 @@ jobs:
           Start-Process "$dir\unins000.exe" -ArgumentList '/VERYSILENT' -Wait
           Start-Sleep 3
           if (Test-Path "$dir\Server Smithy.exe") { throw "Not removed" }
+
+      - name: Update from 3.1 the way the app does it
+        shell: pwsh
+        run: |
+          $old = 'D:\old'; $env:SMITHY_HOME = $old
+          New-Item -ItemType Directory $old | Out-Null
+          python tools/ci/sample_servers.py $old
+          # A world that must survive
+          New-Item -ItemType Directory "$old\servers\Berk\server\world" -Force | Out-Null
+          Set-Content "$old\servers\Berk\server\world\level.dat" 'my world'
+          Set-Content "$old\smithy-rs.json" '{"app_port":8765,"keep_running":true,"remote_enabled":false}'
+          $exe = "$old\Server-Smithy.exe"
+          Invoke-WebRequest "https://github.com/${{ github.repository }}/releases/download/Server_Smithy_3.1/Server-Smithy.exe" -OutFile $exe
+          Start-Process $exe -ArgumentList '--home',$old,'--no-window'
+          Start-Sleep 8
+          $k = (Get-Content "$old\.smithy-session").Trim()
+          $s = New-Object Microsoft.PowerShell.Commands.WebRequestSession
+          $s.Cookies.Add((New-Object System.Net.Cookie('smithy', $k, '/', '127.0.0.1')))
+          $before = Invoke-RestMethod 'http://127.0.0.1:8765/api/state' -WebSession $s
+          Write-Host "Before: $($before.version), servers: $($before.servers.name -join ', ')"
+          if ($before.version -notlike '3.*') { throw 'The old version did not run' }
+          $r = Invoke-RestMethod 'http://127.0.0.1:8765/api/update-app?name=Server-Smithy.exe' -Method Post -InFile dist\Server-Smithy.exe -ContentType 'application/octet-stream' -WebSession $s
+          Write-Host $r.note
+          Start-Sleep 25
+          $v = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+          $ping = Invoke-RestMethod 'http://127.0.0.1:8765/api/ping'
+          Write-Host "After: $($ping.version)"
+          if ($ping.version -ne $v) { throw 'The new version is not running' }
+          if ((Get-Content "$old\servers\Berk\server\world\level.dat") -ne 'my world') { throw 'The world changed' }
+          foreach ($n in 'Berk','Vikings') { if (-not (Test-Path "$old\servers\$n\smithy-rs.json")) { throw "$n is gone" } }
+          Get-Content "$old\*.log" | Select-Object -Last 12
+          Start-Process $exe -ArgumentList '--quit' -Wait
 
       - uses: actions/upload-artifact@v4
         with:

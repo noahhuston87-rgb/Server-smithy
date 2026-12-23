@@ -243,6 +243,11 @@ def main():
         g['modopts'] = [f['k'] for f in g['set'] if rx.search(f['k']) and (f['k'] in opts or f['k'] in (m or {}).get('opts', []))]
         steam = [s for s in g['stages'] if s['k'] == 'steamcmd' and s.get('d') != '1007']
         main_port = next((p['p'] for p in g['ports'] if p['r'] == g.get('pref')), g['ports'][0]['p'] if g['ports'] else 0)
+        for f in g['set']:
+            if f['k'] in ('bepinex_install', 'BepInExEnabled', 'InstallBepInEx'):
+                f['l'] = 'Use mods (BepInEx)'; f['h'] = 'The mod loader that BepInEx plugins need.'
+            if gid == 'rust' and f['k'] == 'ModFramework':
+                f['l'] = 'Plugin loader'; f['h'] = 'Oxide has the most plugins on uMod. Carbon runs most of them too.'
         mark_main(g)
         e = {'id': gid, 'name': g['name'], 'cat': cat, 'rank': rank, 'img': img, 'port': main_port, 'src': 'steam' if steam else 'web', 'mods': 1 if (m or g['modopts']) else 0, 'set': sum(1 for f in g['set'] if not f.get('hid'))}
         if steam: e['app'] = int(re.sub(r'\D', '', steam[0]['d']) or 0)

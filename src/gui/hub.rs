@@ -330,7 +330,7 @@ impl Gui {
     pub fn router_switch(&mut self, ui: &mut Ui, s: &Json) {
         let was = s.bool_or("router_open", false);
         let mut v = was;
-        if toggle(ui, &mut v, "Open the ports on my router while it runs") {
+        if toggle(ui, &mut v, "Open the ports on my router") {
             if v {
                 self.ask_router();
             } else {

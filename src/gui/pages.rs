@@ -758,7 +758,7 @@ impl Gui {
                 let fw = i.str_or("forward", "");
                 help(ui, if fw.is_empty() { format!("Port {} must reach this PC through your router and Windows Firewall.", s.i64_or("port", 0)) } else { format!("These ports must reach this PC through your router and Windows Firewall: {}.", fw) });
                 self.router_switch(ui, s);
-                if btn(ui, format!("{}  Let players through Windows Firewall", ic::SHIELD_CHECK)).on_hover_text("Adds a rule for this server's ports. Windows asks for permission.").clicked() {
+                if btn(ui, format!("{}  Allow in Windows Firewall", ic::SHIELD_CHECK)).on_hover_text("Adds a rule for this server's ports. Windows asks for permission.").clicked() {
                     self.act(&self.path("firewall"), Json::obj(), "");
                 }
                 if mc {
