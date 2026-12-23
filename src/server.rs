@@ -1096,7 +1096,7 @@ impl Server {
                     return;
                 }
                 let open = || { let l = crate::sys::listening(); let p = me.port(); l.iter().any(|x| x.1 == p) };
-                if now || n * 5 > 600 || (!has_ready || n * 5 > 90) && (open() || crate::query::of(&me, 400).is_some()) {
+                if now && n * 2 > 90 || n * 5 > 600 || (!has_ready || now || n * 5 > 90) && (open() || crate::query::of(&me, 400).is_some()) {
                     me.game_ready();
                     return;
                 }
