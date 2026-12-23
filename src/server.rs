@@ -78,6 +78,11 @@ pub struct Runtime {
     pub restart_target: Option<(i64, String)>,
     /// What an install is doing right now, and how far (0-1, or below 0 when unknown).
     pub progress: Option<(String, f32)>,
+    /// "Step 1 of 3: Steam download"
+    pub step: String,
+    /// What the server itself says about who is on.
+    pub live: Option<crate::query::Live>,
+    pub live_miss: u32,
     /// Remote console of a non-Minecraft game.
     rcon: Option<mpsc::Sender<String>>,
     pub rcon_up: bool,
@@ -297,6 +302,9 @@ impl Server {
                 progress: None,
                 rcon: None,
                 rcon_up: false,
+                step: String::new(),
+                live: None,
+                live_miss: 0,
                 typed: false,
             }),
             pats: Mutex::new(Default::default()),
@@ -331,6 +339,7 @@ impl Server {
         self.rt.lock().unwrap().progress = Some((m.into(), part));
     }
     pub fn clear_progress(&self) {
+        self.rt.lock().unwrap().step.clear();
         self.rt.lock().unwrap().progress = None;
     }
 
@@ -486,7 +495,7 @@ impl Server {
     }
     /// Can we see who joins and leaves?
     pub fn tracks_players(&self) -> bool {
-        self.is_mc() || crate::games::of(self).map(|g| !g.str_or("join", "").is_empty()).unwrap_or(false)
+        self.is_mc() || self.rt.lock().unwrap().live.is_some() || crate::games::of(self).map(|g| !g.str_or("join", "").is_empty()).unwrap_or(false)
     }
 
     pub fn tell(&self, player: &str, msg: &str, color: &str) {
@@ -657,7 +666,12 @@ impl Server {
             rt.tpa.clear();
             rt.rcon = None;
             rt.rcon_up = false;
+            rt.live = None;
+            rt.live_miss = 0;
         }
+        self.profile.lock().unwrap().set("last_start", util::now_secs());
+        self.save_profile();
+        crate::router::follow(self, true);
         if !self.is_mc() {
             self.watch_game();
         }
@@ -738,6 +752,7 @@ impl Server {
             let crashed = !requested && code != Some(0);
             rt.status = if crashed { Status::Crashed } else { Status::Stopped };
             rt.online.clear();
+            rt.live = None;
             let now = util::now_secs();
             rt.crash_times.retain(|t| now - t < 600);
             if crashed {
@@ -751,6 +766,9 @@ impl Server {
         }
         if crashed && !self.is_mc() && code == Some(0xC000_0135u32 as i32) && crate::doctor::install_parts(self) {
             return;
+        }
+        if !restart && !scheduled {
+            crate::router::follow(self, false);
         }
         let sleep_now = {
             let mut rt = self.rt.lock().unwrap();
@@ -985,6 +1003,10 @@ impl Server {
                 if !me.is_mc() && i == 60 && !polite {
                     crate::sys::ask_to_close(pid);
                 }
+                // Ctrl+Break: some servers only listen to this one
+                if !me.is_mc() && polite && windows_at != 0 && i == 48 {
+                    crate::sys::ask_harder(pid);
+                }
                 if !me.is_mc() && i == windows_at {
                     crate::sys::close_windows(pid);
                 }
@@ -1054,7 +1076,7 @@ impl Server {
                     return;
                 }
                 let open = || { let l = crate::sys::listening(); let p = me.port(); l.iter().any(|x| x.1 == p) };
-                if now || n * 5 > 600 || (!has_ready || n * 5 > 90) && open() {
+                if now || n * 5 > 600 || (!has_ready || n * 5 > 90) && (open() || crate::query::of(&me, 400).is_some()) {
                     me.game_ready();
                     return;
                 }

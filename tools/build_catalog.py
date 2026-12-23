@@ -48,6 +48,55 @@ NEEDS_ACCOUNT = set(open(os.path.join(HERE, 'ci', 'needs_account.txt')).read().s
 # Installed and started on a clean Windows PC by check-games.yml.
 SEEN = set(open(os.path.join(HERE, 'ci', 'seen_running.txt')).read().split())
 
+# Where a game's mods can be found and installed from inside the app.
+HUB = {
+    'valheim': {'site': 'thunderstore', 'key': 'valheim', 'need': {'bepinex_install': 'true'}},
+    'v-rising': {'site': 'thunderstore', 'key': 'v-rising', 'need': {'BepInExEnabled': 'true'}},
+    'stationeers': {'site': 'thunderstore', 'key': 'stationeers', 'need': {'InstallBepInEx': 'true'}},
+    'nuclear-option': {'site': 'thunderstore', 'key': 'nuclear-option', 'need': {'InstallBepInEx': 'true'}},
+    'titanfall2': {'site': 'thunderstore', 'key': 'northstar'},
+    'rust': {'site': 'umod', 'key': 'rust', 'need': {'ModFramework': 'oxide'}},
+    'satisfactory': {'site': 'ficsit', 'key': 'satisfactory'},
+    'vintage-story-new': {'site': 'vintage', 'key': 'vintagestory'},
+    'luanti': {'site': 'luanti', 'key': 'luanti'},
+}
+# Servers that ignore every polite way of closing.
+HARD = set(open(os.path.join(HERE, 'ci', 'no_clean_stop.txt')).read().split())
+
+# The few settings most people touch, in plain words. First match per line wins.
+MAIN = [
+    (r'(server |session )?(display )?name( of the server)?', 'Server name'),
+    (r'(server|join|game|user|session|world)? ?password( to join)?', 'Password to join'),
+    (r'(server )?admin(istrator)? password', 'Admin password'),
+    (r'(player limit|max(imum)?( number of)? players?( count| limit)?|player slots|slots|max player count)', 'How many can play'),
+    (r'(server )?admin(istrator)?s?( players| list| ids?| steam ?ids?)?', 'Admins'),
+    (r'(server )?description', 'Description'),
+    (r'(server )?(motd|message of the day)|welcome message', 'Welcome message'),
+    (r'make server public|server is public|(list|show).* public.*|public(ly)? (server|visible|listed)|visible in (the )?server (list|browser)', 'Show in the public server list'),
+    (r'(initial |server |starting |default )?map( name)?', 'Map'),
+    (r'(world|save|world save|savegame) name', 'World name'),
+    (r'(world|map) seed|seed', 'World seed'),
+    (r'(world|map) size', 'World size'),
+    (r'(initial |server )?game ?mode( preset)?', 'Game mode'),
+    (r'(game )?difficulty( level)?|world preset', 'Difficulty'),
+    (r'(enable |allow )?pvp( mode)?|(enable |allow )?friendly fire', None),
+    (r'(enable )?(whitelist|allow ?list)', None),
+    (r'(auto ?-?save|save) interval.*', 'Save every'),
+    (r'(server )?region', 'Region'),
+]
+MAIN = [(re.compile('^(' + r + ')$', re.I), t) for r, t in MAIN]
+
+def mark_main(g):
+    used = set()
+    for f in g['set']:
+        if f.get('hid') or f['t'] == 'hidden': continue
+        if f.get('req'): f['m'] = 0; continue
+        for i, (rx, t) in enumerate(MAIN):
+            if i not in used and rx.match(f['l'].strip()):
+                used.add(i); f['m'] = i + 1
+                if t and t.lower() != f['l'].lower(): f['pl'] = t
+                break
+
 _trucks = lambda n: [{'file': '%s/%s' % (n, f), 'from': '%s/%s' % (n, f), 'msg': 'This server needs two files from your own game. In %s, open the console (~), type "export_server_packages" and press Enter. Then start the server again: Server Smithy finds server_packages.sii and server_packages.dat in Documents\\%s and copies them. (The console is switched on with g_console "1" in that folder\'s config.cfg.)' % (n, n)} for f in ('server_packages.sii', 'server_packages.dat')]
 NEED = {'euro-truck-simulator-2': _trucks('Euro Truck Simulator 2'), 'american-truck-simulator': _trucks('American Truck Simulator')}
 
@@ -155,6 +204,7 @@ def main():
         g['stages'] = [x for x in g['stages'] if x['n'] != 'Create Readme File']
         for x in g['stages']:
             if x['n'] == 'Manage Mods': x['opt'] = 1   # its script stops when there are no mods
+        if gid in HUB: g['hub'] = HUB[gid]
         g['need'] = NEED.get(gid, [])
         if not g['need']: del g['need']
         for f in g['set']:
@@ -193,10 +243,12 @@ def main():
         g['modopts'] = [f['k'] for f in g['set'] if rx.search(f['k']) and (f['k'] in opts or f['k'] in (m or {}).get('opts', []))]
         steam = [s for s in g['stages'] if s['k'] == 'steamcmd' and s.get('d') != '1007']
         main_port = next((p['p'] for p in g['ports'] if p['r'] == g.get('pref')), g['ports'][0]['p'] if g['ports'] else 0)
+        mark_main(g)
         e = {'id': gid, 'name': g['name'], 'cat': cat, 'rank': rank, 'img': img, 'port': main_port, 'src': 'steam' if steam else 'web', 'mods': 1 if (m or g['modopts']) else 0, 'set': sum(1 for f in g['set'] if not f.get('hid'))}
         if steam: e['app'] = int(re.sub(r'\D', '', steam[0]['d']) or 0)
         if gid in NEEDS_ACCOUNT: e['own'] = 1
         if gid in SEEN: e['ok'] = 1
+        if gid in HARD: e['hard'] = 1
         idx.append(e); 
         body = json.dumps(g, ensure_ascii=False, separators=(',', ':')).replace('AMPServer', 'SmithyServer').replace('AMPStaxelServer', 'SmithyServer').replace(' the API, not AMP.', ' the API.').replace(', not AMP', '')
         body = re.sub(r'\ban AMP\b', 'a Smithy', body); body = re.sub(r'\bAMP\b', 'Server Smithy', body).replace('ConfigServerName=\\"AMP\\"', 'ConfigServerName=\\"{{$ServerName}}\\"')

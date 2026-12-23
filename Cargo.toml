@@ -1,6 +1,6 @@
 [package]
 name = "server-smithy"
-version = "4.0.0"
+version = "4.1.0"
 edition = "2021"
 description = "Server Smithy - run any game server on your own PC"
 
@@ -8,7 +8,7 @@ description = "Server Smithy - run any game server on your own PC"
 # The window: a native interface drawn by the app itself (no browser, no web view).
 eframe = { version = "0.38", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "links", "wgpu", "glow"] }
 fancy-regex = "0.16"
-image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
 rfd = "0.15"
 egui-phosphor = { version = "0.15", default-features = false, features = ["regular"] }
 

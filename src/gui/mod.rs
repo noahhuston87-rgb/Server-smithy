@@ -4,6 +4,7 @@ mod art;
 mod bus;
 mod console;
 mod dialogs;
+mod hub;
 mod newserver;
 mod overlay;
 mod pages;
@@ -100,6 +101,17 @@ pub struct Misc {
     pub ws_text: String,
     pub mc_tab: String,
     pub set_group: String,
+    pub set_all: bool,
+    pub mod_view: String,
+    pub hub_q: String,
+    pub hub_text: String,
+    pub hub_page: i64,
+    /// Mod being installed right now, "*" for an update of all.
+    pub hub_busy: String,
+    /// Found mod updates, by server.
+    pub mod_updates: HashMap<String, Vec<Json>>,
+    pub friends: HashMap<String, Json>,
+    pub friends_busy: bool,
 }
 
 fn load_logo(ctx: &egui::Context) -> TextureHandle {
@@ -417,7 +429,7 @@ impl Gui {
             let x = r.left() + 50.0;
             let w = r.right() - x - 8.0;
             let sub = match st.as_str() {
-                "running" => format!("Running · {} online", s.get("online").and_then(|o| o.as_arr()).map(|o| o.len()).unwrap_or(0)),
+                "running" => format!("Running · {} online", s.i64_or("players", 0)),
                 "installing" => s.get("progress").and_then(|p| p.as_str()).unwrap_or("Installing").to_string(),
                 _ if s.bool_or("sleeping", false) => "Sleeping".into(),
                 "stopped" => s.str_or("game_name", ""),
@@ -456,7 +468,7 @@ impl Gui {
         let p = |x: &str| format!("s/{}/{}", id, x);
         if up {
             if ui.button(format!("{}  Stop", ic::STOP)).clicked() {
-                self.act(&p("stop"), Json::obj(), "");
+                self.stop(s);
                 ui.close();
             }
         } else if ui.add_enabled(st != "installing", Button::new(format!("{}  Start", ic::PLAY))).clicked() {
@@ -487,6 +499,15 @@ impl Gui {
         if ui.button(RichText::new(format!("{}  Delete server…", ic::TRASH)).color(BAD)).clicked() {
             self.dialogs.push(dialogs::Dialog::Delete { id: id.clone(), name: s.str_or("name", ""), up, typed: String::new(), keep: true });
             ui.close();
+        }
+    }
+    /// Stop, with a warning for games that give no way to save first.
+    pub fn stop(&mut self, s: &Json) {
+        let p = format!("s/{}/stop", s.str_or("id", ""));
+        if s.bool_or("hard_stop", false) && s.str_or("status", "") == "running" {
+            self.dialogs.push(dialogs::Dialog::confirm("Save in the game first", &format!("{} doesn't save when it's asked to close, so Server Smithy has to end it. Anything since its last save is lost. If the game has a save command or button, use it now.", s.str_or("game_name", "This game")), "Stop anyway", false, move |g| g.act(&p, Json::obj(), "")));
+        } else {
+            self.act(&p, Json::obj(), "");
         }
     }
     fn force_close(&mut self, id: &str) {
@@ -539,7 +560,7 @@ impl Gui {
                 }
                 if up {
                     if btn_if(ui, st != "stopping", format!("{}  Stop", ic::STOP)).clicked() {
-                        self.act(&p("stop"), Json::obj(), "");
+                        self.stop(s);
                     }
                 } else if !installed {
                     if silver_if(ui, st != "installing", format!("{}  Install", ic::DOWNLOAD_SIMPLE)).clicked() {
@@ -561,7 +582,7 @@ impl Gui {
         let mut stats: Vec<(&str, String)> = vec![
             ("Status", if s.bool_or("sleeping", false) { "Sleeping".into() } else { title_case(&st) }),
             ("Uptime", if st == "running" && s.i64_or("started_at", 0) > 0 { dur(now - s.i64_or("started_at", 0)) } else { "–".into() }),
-            ("Players", if up { online.len().to_string() } else { "–".into() }),
+            ("Players", if up { let m = s.i64_or("players_max", 0); if m > 0 { format!("{} / {}", s.i64_or("players", 0), m) } else { s.i64_or("players", 0).to_string() } } else { "–".into() }),
             ("Memory", if up && mem > 0 { if mc { format!("{:.1} / {}", mem as f64 / 1024.0, gb(s.i64_or("max_ram_mb", 0))) } else { format!("{:.1} GB", mem as f64 / 1024.0) } } else { "–".into() }),
             ("Port", s.i64_or("port", 0).to_string()),
         ];
@@ -600,6 +621,10 @@ impl Gui {
             ui.add_space(8.0);
             let part = s.get("progress_part").and_then(|p| p.as_f64()).unwrap_or(-1.0) as f32;
             let msg = s.get("progress").and_then(|p| p.as_str()).unwrap_or("Working…").to_string();
+            let step = s.str_or("step", "");
+            if !step.is_empty() {
+                ui.label(b(step));
+            }
             progress(ui, part, &msg);
             // A step that wants you to sign in somewhere prints the address
             if let Some(u) = self.app.get(&id).and_then(|s| sign_in_link(&s.console_since(0).1)) {

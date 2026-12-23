@@ -347,6 +347,53 @@ fn lookup(ids: &[String], app: i64, keep_collections: bool) -> Vec<Json> {
         .collect()
 }
 
+/// Steam has no open search, so read the Workshop's own search page and look the results up.
+pub fn ws_search(app: i64, q: &str, page: i64) -> Result<Vec<Json>, String> {
+    let sort = if q.is_empty() { "totaluniquesubscribers" } else { "textsearch" };
+    let out = std::env::temp_dir().join(format!("smithy-wss-{}.html", util::now_ms()));
+    crate::jars::http_get(&format!("https://steamcommunity.com/workshop/browse/?appid={}&searchtext={}&browsesort={}&section=readytouseitems&p={}&numperpage=30", app, crate::newsrv::urlenc(q), sort, page), &out).map_err(|_| "Steam's Workshop didn't answer. Try again in a minute, or paste a link.")?;
+    let t = util::read_string(&out).unwrap_or_default();
+    let _ = std::fs::remove_file(&out);
+    let mut ids: Vec<String> = vec![];
+    for p in t.split("filedetails/?id=").skip(1) {
+        let id: String = p.chars().take_while(|c| c.is_ascii_digit()).collect();
+        if id.len() > 4 && !ids.contains(&id) {
+            ids.push(id);
+        }
+    }
+    if ids.is_empty() {
+        return Ok(vec![]);
+    }
+    let d = steam_api("GetPublishedFileDetails", "itemcount", &ids).ok_or("Steam didn't answer.")?;
+    Ok(ids
+        .iter()
+        .filter_map(|id| arr(&d, "publishedfiledetails").iter().find(|x| x.str_or("publishedfileid", "") == *id))
+        .filter(|x| x.i64_or("result", 0) == 1 && x.i64_or("consumer_app_id", app) == app)
+        .map(|x| {
+            let id = x.str_or("publishedfileid", "");
+            // Descriptions use [b]forum codes[/b]
+            let mut o = String::new();
+            let mut code = false;
+            for c in x.str_or("description", "").chars().take(900) {
+                match c {
+                    '[' => code = true,
+                    ']' if code => code = false,
+                    _ if code => {}
+                    c => o.push(if c.is_whitespace() { ' ' } else { c }),
+                }
+            }
+            Json::obj()
+                .with("title", x.str_or("title", ""))
+                .with("by", "")
+                .with("desc", o.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(260).collect::<String>())
+                .with("downloads", x.i64_or("lifetime_subscriptions", x.i64_or("subscriptions", 0)))
+                .with("icon", x.str_or("preview_url", ""))
+                .with("url", format!("https://steamcommunity.com/sharedfiles/filedetails/?id={}", id))
+                .with("id", id)
+        })
+        .collect())
+}
+
 pub fn ws_add(s: &Server, text: &str) -> Result<String, String> {
     let g = games::of(s).ok_or("unknown game")?;
     let ws = table(&g).get("ws").cloned().ok_or("This game doesn't use the Steam Workshop on servers.")?;

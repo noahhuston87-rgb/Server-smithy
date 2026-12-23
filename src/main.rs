@@ -15,12 +15,15 @@ mod gui;
 mod jars;
 mod json;
 mod launchers;
+mod modhub;
 mod nbt;
 mod newsrv;
 mod players;
 mod props;
 mod rcon;
+mod query;
 mod registry;
+mod router;
 #[cfg(feature = "selftest")]
 mod selftest;
 mod server;
@@ -111,8 +114,10 @@ fn quit_running(home: &std::path::Path, port: u16) -> i32 {
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     // Started by ourselves to press Ctrl+C in a game server's console (needs its own process).
-    if let Some(pid) = args.iter().position(|a| a == "--ctrl-c").and_then(|i| args.get(i + 1)).and_then(|p| p.parse().ok()) {
-        std::process::exit(sys::send_ctrl_c(pid));
+    for (name, hard) in [("--ctrl-c", false), ("--ctrl-break", true)] {
+        if let Some(pid) = args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).and_then(|p| p.parse().ok()) {
+            std::process::exit(sys::send_ctrl_c(pid, hard));
+        }
     }
     if let Some(i) = args.iter().position(|a| a == "--type") {
         let pid = args.get(i + 1).and_then(|p| p.parse().ok()).unwrap_or(0);
@@ -175,6 +180,7 @@ fn main() {
         std::process::exit(selftest::run(&app, &l));
     }
 
+    query::watch(app.clone());
     backups::scheduler(app.clone());
     extras::restart_scheduler(app.clone());
     extras::memory_sampler(app.clone());

@@ -84,6 +84,7 @@ pub fn add_mod(server: &Server, folder: &str, src: &Path) -> Result<String, Stri
     }
     let dir = if folder == "datapacks" { server.world_dir().join("datapacks") } else { server.dir().join(folder) };
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let _ = std::fs::remove_file(dir.join(&name)); // it may share its data with a safety copy
     std::fs::copy(src, dir.join(&name)).map_err(|e| format!("Couldn't copy {}: {}", name, e))?;
     Ok(format!("Added {}. Restart the server to load it.", name))
 }
@@ -92,7 +93,13 @@ pub fn remove_mod(server: &Server, folder: &str, file: &str) -> Result<(), Strin
         return Err("bad name".into());
     }
     let dir = if folder == "datapacks" { server.world_dir().join("datapacks") } else { server.dir().join(folder) };
-    crate::appops::recycle(&dir.join(file))
+    let p = dir.join(file);
+    if crate::appops::recycle(&p).is_ok() {
+        return Ok(());
+    }
+    let to = server.root.join("removed-mods");
+    std::fs::create_dir_all(&to).map_err(|e| e.to_string())?;
+    std::fs::rename(&p, to.join(format!("{} {}", crate::util::now_secs(), file))).map_err(|e| format!("Couldn't remove it ({}). Stop the server and try again.", e))
 }
 
 /// Text settings files of any other game: the ones it ships plus the ones it writes.

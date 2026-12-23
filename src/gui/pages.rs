@@ -56,7 +56,7 @@ impl Gui {
             return;
         }
         let up = l.iter().filter(|s| s.str_or("status", "") == "running").count();
-        let on: usize = l.iter().map(|s| s.get("online").and_then(|o| o.as_arr()).map(|o| o.len()).unwrap_or(0)).sum();
+        let on: i64 = l.iter().map(|s| s.i64_or("players", 0)).sum();
         let mem: i64 = l.iter().map(|s| s.i64_or("mem_mb", 0)).sum();
         ui.horizontal(|ui| {
             ui.vertical(|ui| {
@@ -127,24 +127,51 @@ impl Gui {
         let g = cut(&name, FontId::new(16.0, semi()), TEXT, w - 28.0);
         p.galley(pos2(r.left() + 14.0, y), g, TEXT);
         p.circle_filled(pos2(r.left() + 18.0, y + 35.0), 4.0, status_color(&st));
-        let n = s.get("online").and_then(|o| o.as_arr()).map(|o| o.len()).unwrap_or(0);
+        let (n, max) = (s.i64_or("players", 0), s.i64_or("players_max", 0));
         let t = match st.as_str() {
-            "running" => format!("Running · {} online · {}", n, dur(crate::util::now_secs() - s.i64_or("started_at", 0))),
+            "running" => format!("Running for {}", dur(crate::util::now_secs() - s.i64_or("started_at", 0))),
             "installing" => s.get("progress").and_then(|x| x.as_str()).unwrap_or("Installing").to_string(),
             _ if s.bool_or("sleeping", false) => "Sleeping, wakes when someone joins".into(),
             _ if s.bool_or("needs_login", false) => "Needs your Steam sign-in".into(),
+            "crashed" => "Stopped by a crash. Open it to see why".into(),
             o => title_case(o),
         };
-        let g = cut(&t, FontId::proportional(13.0), DIM, w - 150.0);
+        // Players and memory as numbers you can read across the room
+        if st == "running" {
+            let mut x = r.left() + 14.0;
+            let mem = s.i64_or("mem_mb", 0);
+            let mut l = vec![(ic::USERS, if max > 0 { format!("{} / {}", n, max) } else { n.to_string() }, n > 0)];
+            if mem > 0 {
+                l.push((ic::MEMORY, format!("{:.1} GB", mem as f64 / 1024.0), false));
+            }
+            for (i, v, hot) in l {
+                let a = cut(i, FontId::proportional(16.0), if hot { GOOD } else { FAINT }, 20.0);
+                p.galley(pos2(x, y + 48.0), a, FAINT);
+                let g = cut(&v, FontId::new(14.5, semi()), TEXT, 90.0);
+                x += 22.0;
+                let gw = g.size().x;
+                p.galley(pos2(x, y + 47.0), g, TEXT);
+                x += gw + 16.0;
+            }
+        } else if st == "installing" {
+            let part = s.get("progress_part").and_then(|x| x.as_f64()).unwrap_or(-1.0) as f32;
+            let bar = Rect::from_min_size(pos2(r.left() + 14.0, y + 56.0), vec2(w - 150.0, 5.0));
+            p.rect_filled(bar, 2.0, SEL);
+            if part >= 0.0 {
+                p.rect_filled(Rect::from_min_size(bar.min, vec2(bar.width() * part.min(1.0), 5.0)), 2.0, GOOD);
+            }
+        }
+        let g = cut(&t, FontId::proportional(13.0), if st == "crashed" { BAD } else { DIM }, if st == "installing" { w - 44.0 } else { w - 150.0 });
         p.galley(pos2(r.left() + 28.0, y + 26.0), g, DIM);
-        let sub = cut(&format!("{} · port {}", s.str_or("game_name", ""), s.i64_or("port", 0)), FontId::proportional(12.5), FAINT, w - 122.0);
+        let quiet = st != "running" && st != "installing";
+        let sub = cut(&if !quiet { String::new() } else { format!("{} · port {}", s.str_or("game_name", ""), s.i64_or("port", 0)) }, FontId::proportional(12.5), FAINT, w - 122.0);
         p.galley(pos2(r.left() + 14.0, y + 50.0), sub, FAINT);
         let br = Rect::from_min_max(pos2(r.right() - 124.0, r.bottom() - 46.0), pos2(r.right() - 12.0, r.bottom() - 12.0));
         {
             let ui = &mut ui.new_child(UiBuilder::new().id_salt(("home", &id)).max_rect(br).layout(Layout::right_to_left(Align::Center)));
             if up {
                 if btn_if(ui, st != "stopping", format!("{}  Stop", ic::STOP)).clicked() {
-                    self.act(&format!("s/{}/stop", id), Json::obj(), "");
+                    self.stop(s);
                 }
             } else if silver_if(ui, st != "installing", format!("{}  Start", ic::PLAY)).clicked() {
                 self.start(&id);
@@ -204,6 +231,7 @@ impl Gui {
                 d.toggle(ui, "b:backup.extras", bk.bool_or("extras", true), "Include configs and settings");
             }
             d.toggle(ui, "b:backup.announce", bk.bool_or("announce", true), "Say so in the game's chat");
+            d.toggle(ui, "b:backup.safety", bk.bool_or("safety", true), "Always make one before game updates and mod changes");
             d.toggle(ui, "b:backup.during_downtime", bk.bool_or("during_downtime", false), "Also while the server is stopped");
             if !d.0.is_empty() {
                 ui.add_space(6.0);
@@ -264,7 +292,7 @@ impl Gui {
                             ui.label(small(ago(x.i64_or("time", 0))));
                         });
                         ui.horizontal(|ui| {
-                            tag(ui, match x.str_or("kind", "").as_str() { "auto" => "automatic", "pre-restore" => "before a restore", _ => "made by you" }, DIM);
+                            tag(ui, match x.str_or("kind", "").as_str() { "auto" => "automatic", "before-mods" => "before mod changes", "before-update" => "before an update", "pre-restore" => "before a restore", _ => "made by you" }, DIM);
                             if keep {
                                 tag(ui, "kept forever", GOOD);
                             }
@@ -284,7 +312,7 @@ impl Gui {
                         if rb.clicked() {
                             let p = self.path("backup-restore");
                             let f = f.clone();
-                            let fields = if mc { vec![Field::new("with_settings", "Also restore configs and settings", Kind::Check, "false", "")] } else { vec![] };
+                            let fields = if mc && x.str_or("kind", "") == "before-mods" { vec![Field::new("with_settings", "Also put the mods, configs and settings back", Kind::Check, "true", "")] } else if mc { vec![Field::new("with_settings", "Also restore configs and settings", Kind::Check, "false", "")] } else { vec![] };
                             self.dialogs.push(Dialog::form("Restore this backup?", "The current saves are replaced. A backup of them is made first, so you can undo this.", fields, "Restore", move |g, v| g.act(&p, v.with("file", f), "Restoring. The Console shows the progress.")));
                         }
                     });
@@ -724,10 +752,13 @@ impl Gui {
                     help(ui, "Or look for your server's name in the game's own server list.");
                 }
                 ui.add_space(12.0);
+                self.friends_check(ui, s);
+                ui.add_space(12.0);
                 caps(ui, "Letting friends in");
                 let fw = i.str_or("forward", "");
-                help(ui, if fw.is_empty() { format!("Forward port {} on your router to this PC, and let it through Windows Firewall.", s.i64_or("port", 0)) } else { format!("Forward these on your router to this PC: {}. Also let them through Windows Firewall.", fw) });
-                if btn(ui, format!("{}  Open Windows Firewall", ic::SHIELD_CHECK)).on_hover_text("Adds a rule for this server's ports. Windows asks for permission.").clicked() {
+                help(ui, if fw.is_empty() { format!("Port {} must reach this PC through your router and Windows Firewall.", s.i64_or("port", 0)) } else { format!("These ports must reach this PC through your router and Windows Firewall: {}.", fw) });
+                self.router_switch(ui, s);
+                if btn(ui, format!("{}  Let players through Windows Firewall", ic::SHIELD_CHECK)).on_hover_text("Adds a rule for this server's ports. Windows asks for permission.").clicked() {
                     self.act(&self.path("firewall"), Json::obj(), "");
                 }
                 if mc {

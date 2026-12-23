@@ -1,30 +1,39 @@
-# Stop checks
+# One job per line: a game id, or "minecraft:loader". Settings, mods and a line to look for
+# can follow: id;Setting=value;file=folder number:Name:text;ws=Workshop ids;want=console text
+# In a mod's text ` stands for " and ~ for ;
+# "hub:game:words" tries the mod browser, "friends" the join check.
+hub:valheim:Jotunn
+hub:v-rising:
+hub:stationeers:
+hub:nuclear-option:
+hub:titanfall2:
+hub:rust:Vanish
+hub:satisfactory:
+hub:vintage-story-new:
+hub:luanti:
+hub:project-zomboid:brita
+hub:minecraft:lithium
+friends
+scum
+the-front
+myth-of-empires
+no-one-survived
 astro-colony
 beasts-of-bermuda
-blackwake
-day-of-dragons
-deadmatter
-deadpoly
-draconia
-exfil
-frozen-flame
-ground-branch
-longvinter
-mordhau
-night-of-the-dead
-nightingale
-no-one-survived
-smalland
-star-rupture
+conan-exiles-enhanced
+satisfactory
+arma-reforger
+space-engineers-generic
 sunkenland
-terratech-worlds
 the-riftbreaker
-theisle-evrima
-tower-unite
-voyagers-of-nera
-windrose
-space-engineers-torch
-mxbikes
-ragemp
-path-of-titans
-renegadex
+deadpoly
+valheim
+palworld
+rust
+counter-strike2
+garrys-mod
+project-zomboid
+seven-days-to-die
+ark-sa
+enshrouded
+core-keeper

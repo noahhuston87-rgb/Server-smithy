@@ -220,7 +220,7 @@ impl Gui {
                 let l = &con.lines[*i];
                 if y + l.h >= vp.min.y - 40.0 && y <= vp.max.y + 40.0 {
                     let r = Rect::from_min_size(pos2(left, top + y), vec2(w, l.h));
-                    let c = &mut ui.new_child(UiBuilder::new().id_salt(*i).max_rect(r).layout(Layout::left_to_right(Align::Min)));
+                    let c = &mut ui.new_child(UiBuilder::new().id_salt(*i).max_rect(r).layout(Layout::top_down(Align::Min)));
                     c.add(Label::new(job(l, w)).selectable(true));
                 }
                 y += l.h;

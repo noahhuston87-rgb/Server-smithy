@@ -178,6 +178,31 @@ pub fn ask_to_close(pid: u32) -> bool {
     }
 }
 
+/// Titles of the windows a program shows (a server shouldn't show any).
+#[cfg(feature = "selftest")]
+pub fn visible_windows(pid: u32) -> Vec<String> {
+    if !cfg!(windows) {
+        return vec![];
+    }
+    let mut c = Command::new("powershell");
+    c.args(["-NoProfile", "-NonInteractive", "-Command", &format!("Get-Process -Id {} -ErrorAction SilentlyContinue | Where-Object MainWindowHandle -ne 0 | ForEach-Object {{ '[' + $_.MainWindowTitle + ']' }}", pid)]);
+    hide_window(&mut c);
+    c.output().map(|o| String::from_utf8_lossy(&o.stdout).lines().map(|x| x.to_string()).collect()).unwrap_or_default()
+}
+
+/// Ctrl+Break instead of Ctrl+C.
+pub fn ask_harder(pid: u32) {
+    if !cfg!(windows) || pid == 0 {
+        return;
+    }
+    if let Ok(me) = std::env::current_exe() {
+        let mut c = Command::new(me);
+        c.args(["--ctrl-break", &pid.to_string()]);
+        hide_window(&mut c);
+        let _ = c.status();
+    }
+}
+
 /// Ask a program's windows to close, shown or not, and tell its message loops to finish.
 /// For servers without a console, and ones that ignore Ctrl+C.
 #[cfg(windows)]
@@ -375,7 +400,7 @@ pub fn press_keys(_pid: u32, _line: &str) -> i32 {
 }
 
 #[cfg(windows)]
-pub fn send_ctrl_c(pid: u32) -> i32 {
+pub fn send_ctrl_c(pid: u32, hard: bool) -> i32 {
     #[link(name = "kernel32")]
     extern "system" {
         fn FreeConsole() -> i32;
@@ -390,14 +415,14 @@ pub fn send_ctrl_c(pid: u32) -> i32 {
             return 1;
         }
         SetConsoleCtrlHandler(core::ptr::null(), 1);
-        GenerateConsoleCtrlEvent(0, 0);
+        GenerateConsoleCtrlEvent(hard as u32, 0);
         std::thread::sleep(std::time::Duration::from_millis(400));
         FreeConsole();
     }
     0
 }
 #[cfg(not(windows))]
-pub fn send_ctrl_c(_pid: u32) -> i32 {
+pub fn send_ctrl_c(_pid: u32, _hard: bool) -> i32 {
     0
 }
 
@@ -428,13 +453,17 @@ pub fn listening() -> Vec<(String, i64)> {
         .collect()
 }
 
+pub fn firewall_rule(name: &str) -> String {
+    let safe: String = name.chars().filter(|c| c.is_ascii_alphanumeric() || " -_.".contains(*c)).collect();
+    format!("Server Smithy - {}", safe)
+}
+
 /// Let friends in: add inbound Windows Firewall rules (asks for administrator approval).
 pub fn open_firewall(name: &str, ports: &[(String, i64)]) -> Result<(), String> {
     if !cfg!(windows) {
         return Err("Only on Windows".into());
     }
-    let safe: String = name.chars().filter(|c| c.is_ascii_alphanumeric() || " -_.".contains(*c)).collect();
-    let rule = format!("Server Smithy - {}", safe);
+    let rule = firewall_rule(name);
     let mut cmds = vec![format!("netsh advfirewall firewall delete rule name=\"{}\"", rule)];
     for p in ["udp", "tcp"] {
         let mut l: Vec<String> = ports.iter().filter(|x| x.0 == p || x.0 == "both").map(|x| x.1.to_string()).collect();

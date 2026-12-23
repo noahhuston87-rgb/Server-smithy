@@ -779,6 +779,7 @@ fn steam_run(app: &App, dir: &Path, user: &str, jobs: &[String], watch: Option<(
                 let acf = dir.join("steamapps").join(format!("appmanifest_{}.acf", id));
                 let mut last = String::new();
                 let mut n = 0;
+                let mut seen: std::collections::VecDeque<(std::time::Instant, u64)> = Default::default();
                 while !done.load(std::sync::atomic::Ordering::Relaxed) {
                     std::thread::sleep(Duration::from_millis(500));
                     n += 1;
@@ -790,6 +791,18 @@ fn steam_run(app: &App, dir: &Path, user: &str, jobs: &[String], watch: Option<(
                     let total = num("BytesToDownload");
                     let got = num("BytesDownloaded").max(util::dir_size(&dir.join("steamapps").join("downloading"))).min(if total > 0 { total } else { u64::MAX });
                     let m = if total > 0 { format!("Downloading {} of {} ({}%)", util::human_size(got), util::human_size(total), got * 100 / total) } else if got > 0 { format!("Downloading… {}", util::human_size(got)) } else { "Asking Steam for the files…".to_string() };
+                    // Speed over the last half minute, and what that means for the rest
+                    seen.push_back((std::time::Instant::now(), got));
+                    if seen.len() > 10 {
+                        seen.pop_front();
+                    }
+                    let (t0, b0) = seen[0];
+                    let speed = got.saturating_sub(b0) as f64 / t0.elapsed().as_secs_f64().max(0.1);
+                    let m = if total > 0 && got < total && seen.len() > 2 && speed > 50_000.0 {
+                        format!("{}, {}/s, {} left", m, util::human_size(speed as u64), about((total - got) as f64 / speed))
+                    } else {
+                        m
+                    };
                     if m != last {
                         s.set_progress(&m, if total > 0 { got as f32 / total as f32 } else { -1.0 });
                         last = m;
@@ -821,6 +834,15 @@ fn steam_run(app: &App, dir: &Path, user: &str, jobs: &[String], watch: Option<(
         r.map(|_| ())
     })?;
     Ok(res.into_inner().unwrap())
+}
+
+/// A rough time in words.
+fn about(secs: f64) -> String {
+    match secs {
+        s if s < 50.0 => "under a minute".into(),
+        s if s < 5400.0 => format!("about {} min", (s / 60.0).ceil() as i64),
+        s => format!("about {:.1} hours", s / 3600.0),
+    }
 }
 
 fn steam_user(app: &App) -> String {
@@ -1231,6 +1253,7 @@ pub fn install(app: &Arc<App>, s: &Arc<Server>, then_start: bool) -> Result<(), 
     }
     let (app, s) = (app.clone(), s.clone());
     std::thread::spawn(move || {
+        crate::backups::before_update(&s);
         let r = install_now(&app, &s);
         s.clear_progress();
         s.rt.lock().unwrap().status = Status::Stopped;
@@ -1272,7 +1295,8 @@ pub fn install_now(app: &Arc<App>, s: &Arc<Server>) -> Result<(), String> {
     let keep: Vec<(PathBuf, String)> = if first { vec![] } else { arr(&g, "cfg").iter().map(|c| cfg_path(s, &g, c)).filter_map(|p| util::read_string(&p).map(|t| (p, t))).collect() };
     for (i, st) in stages.iter().enumerate() {
         let name = st.str_or("n", "");
-        s.set_progress(&format!("{} ({} of {})", name, i + 1, n), -1.0);
+        s.rt.lock().unwrap().step = if n > 1 { format!("Step {} of {}: {}", i + 1, n, name) } else { name.clone() };
+        s.set_progress("Getting ready…", -1.0);
         s.push_line(format!("[Step {}/{}] {}", i + 1, n, name));
         if let Err(e) = stage(app, s, &g, st) {
             if e == NEED_LOGIN {
@@ -1458,11 +1482,12 @@ fn cmd_safe(a: &str) -> String {
     out
 }
 
-/// The start command and how to show it (passwords hidden).
-pub fn command(s: &Server, g: &Json) -> Result<(Command, String), String> {
-    let mut exe = exe_path(s, g).ok_or("This game has no server program set. Choose it on the Ports & Launch tab.")?;
+/// The program that really runs: the console version of an Unreal server when there is one.
+pub fn run_path(s: &Server, g: &Json) -> Option<PathBuf> {
+    let mut exe = exe_path(s, g)?;
+    let in_unreal = exe.parent().map(|p| p.to_string_lossy().replace('\\', "/").to_lowercase().ends_with("/binaries/win64")).unwrap_or(false);
     // Unreal servers that ship a console version can be closed properly; the other kind can't.
-    if let Some(n) = exe.file_name().and_then(|n| n.to_str()).filter(|n| (n.contains("-Win64-") || has(g, "twin")) && !n.ends_with("-Cmd.exe")).and_then(|n| n.strip_suffix(".exe")) {
+    if let Some(n) = exe.file_name().and_then(|n| n.to_str()).filter(|n| (n.contains("-Win64-") || in_unreal || has(g, "twin")) && !n.ends_with("-Cmd.exe")).and_then(|n| n.strip_suffix(".exe")) {
         let (theirs, ours) = (exe.with_file_name(format!("{}-Cmd.exe", n)), exe.with_file_name(format!("{}{}", n, TWIN)));
         if theirs.is_file() {
             exe = theirs;
@@ -1470,6 +1495,12 @@ pub fn command(s: &Server, g: &Json) -> Result<(Command, String), String> {
             exe = ours;
         }
     }
+    Some(exe)
+}
+
+/// The start command and how to show it (passwords hidden).
+pub fn command(s: &Server, g: &Json) -> Result<(Command, String), String> {
+    let exe = run_path(s, g).ok_or("This game has no server program set. Choose it on the Ports & Launch tab.")?;
     if !exe.is_file() {
         return Err(byo_note(g).unwrap_or_else(|| "The server isn't installed yet. Press Install.".into()));
     }

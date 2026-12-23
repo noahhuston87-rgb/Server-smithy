@@ -290,9 +290,18 @@ fn handle(app: &Arc<App>, req: &Req, remote: bool) -> Resp {
     }
 }
 
+/// Who is on: from the log when the game says so there, else from the server's own answer.
+fn names(rt: &crate::server::Runtime) -> Vec<Json> {
+    if rt.online.is_empty() {
+        return rt.live.iter().flat_map(|l| l.names.iter()).map(|n| Json::from(n.as_str())).collect();
+    }
+    rt.online.keys().map(|k| Json::from(k.as_str())).collect()
+}
+
 fn summary(s: &Arc<Server>) -> Json {
     let p = s.p();
     let (game, game_name, mc) = (s.game(), s.game_name(), s.is_mc());
+    let hard = !mc && crate::games::info(&game).map(|g| g.i64_or("hard", 0) == 1).unwrap_or(false);
     let rt = s.rt.lock().unwrap();
     Json::obj()
         .with("game", game)
@@ -300,13 +309,21 @@ fn summary(s: &Arc<Server>) -> Json {
         .with("minecraft", mc)
         .with("needs_login", p.bool_or("needs_login", false))
         .with("installed_at", p.i64_or("installed_at", 0))
+        .with("step", rt.step.clone())
+        .with("players", rt.live.as_ref().map(|l| l.players).unwrap_or(0).max(rt.online.len() as i64))
+        .with("players_max", rt.live.as_ref().map(|l| l.max).filter(|m| *m > 0))
+        .with("map", rt.live.as_ref().map(|l| l.map.clone()).unwrap_or_default())
+        .with("live", rt.live.is_some())
+        .with("router_open", p.bool_or("router_open", false))
+        .with("hard_stop", hard)
+        .with("last_exit", rt.last_exit)
         .with("progress", rt.progress.as_ref().map(|x| x.0.clone()))
         .with("progress_part", rt.progress.as_ref().map(|x| x.1 as f64).unwrap_or(-1.0))
         .with("id", s.id.clone())
         .with("name", p.str_or("name", &s.id))
         .with("status", rt.status.as_str())
         .with("port", Json::Null)
-        .with("online", Json::Arr(rt.online.keys().map(|k| Json::from(k.as_str())).collect()))
+        .with("online", Json::Arr(names(&rt)))
         .with("started_at", rt.started_at)
         .with("mc_version", p.str_or("mc_version", ""))
         .with("loader", p.str_or("loader", ""))
@@ -638,7 +655,7 @@ fn server_api(app: &Arc<App>, s: &Arc<Server>, rest: &[&str], post: bool, req: &
         }
         (["players"], false) => ok(players::list(s)),
         (["mods"], false) => res(extras::mods(s, &req.q("folder"))),
-        (["mod-toggle"], true) => res(extras::toggle_mod(s, &b.str_or("folder", "mods"), &b.str_or("file", ""), b.bool_or("on", true)).map(|_| done())),
+        (["mod-toggle"], true) => res({ crate::modhub::safety(s); extras::toggle_mod(s, &b.str_or("folder", "mods"), &b.str_or("file", ""), b.bool_or("on", true)) }.map(|_| done())),
         (["configs"], false) => ok(extras::configs(s, &req.q("q"), req.q("hide_client") != "0")),
         (["config-file"], false) => res(extras::read_config(s, &req.q("path"))),
         (["config-file"], true) => res(extras::write_config(s, &b.str_or("path", ""), &b.str_or("text", "")).map(|_| done())),
@@ -667,12 +684,30 @@ fn server_api(app: &Arc<App>, s: &Arc<Server>, rest: &[&str], post: bool, req: &
             if remote {
                 return err(400, "Add mods on the PC.");
             }
+            crate::modhub::safety(s);
             res(crate::gamemods::add(s, b.i64_or("dir", 0).max(0) as usize, std::path::Path::new(&b.str_or("path", ""))).map(|m| done().with("note", m)))
         }
-        (["gmod-toggle"], true) => res(crate::gamemods::toggle(s, b.i64_or("dir", 0).max(0) as usize, &b.str_or("name", ""), b.bool_or("on", true)).map(|_| done())),
-        (["gmod-remove"], true) => res(crate::gamemods::remove(s, b.i64_or("dir", 0).max(0) as usize, &b.str_or("name", "")).map(|_| done())),
-        (["ws-add"], true) => res(crate::gamemods::ws_add(s, &b.str_or("text", "")).map(|m| done().with("note", m))),
-        (["ws-edit"], true) => res(crate::gamemods::ws_edit(s, &b.str_or("id", ""), &b.str_or("op", "")).map(|_| done())),
+        (["gmod-toggle"], true) => res({ crate::modhub::safety(s); crate::gamemods::toggle(s, b.i64_or("dir", 0).max(0) as usize, &b.str_or("name", ""), b.bool_or("on", true)) }.map(|_| done())),
+        (["gmod-remove"], true) => res({ crate::modhub::safety(s); crate::gamemods::remove(s, b.i64_or("dir", 0).max(0) as usize, &b.str_or("name", "")) }.map(|_| done())),
+        (["ws-add"], true) => res({ crate::modhub::safety(s); crate::gamemods::ws_add(s, &b.str_or("text", "")) }.map(|m| done().with("note", m))),
+        (["ws-edit"], true) => res({ crate::modhub::safety(s); crate::gamemods::ws_edit(s, &b.str_or("id", ""), &b.str_or("op", "")) }.map(|_| done())),
+        (["hub"], false) => res(crate::modhub::search(s, &req.q("q"), req.q("page").parse().unwrap_or(1))),
+        (["hub-info"], false) => ok(Json::obj().with("site", crate::modhub::source(s).map(|x| crate::modhub::site_name(&x.kind))).with("mods", Json::Arr(crate::modhub::records(s)))),
+        (["hub-add"], true) => res(crate::modhub::install(app, s, &b.str_or("id", "")).map(|m| done().with("note", m))),
+        (["hub-updates"], false) => res(crate::modhub::updates(s)),
+        (["hub-update"], true) => res(crate::modhub::update_all(s).map(|m| done().with("note", m))),
+        (["friends"], false) => {
+            if remote {
+                return err(400, "Check this on the PC.");
+            }
+            ok(crate::router::check(app, s))
+        }
+        (["router"], true) => {
+            if remote {
+                return err(400, "Only on the PC.");
+            }
+            res(crate::router::set(s, b.bool_or("on", true)).map(|m| done().with("note", m)))
+        }
         (["firewall"], true) => {
             if remote {
                 return err(400, "Only on the PC.");
@@ -684,9 +719,10 @@ fn server_api(app: &Arc<App>, s: &Arc<Server>, rest: &[&str], post: bool, req: &
             if remote {
                 return err(400, "Add mods on the PC.");
             }
+            crate::modhub::safety(s);
             res(extras::add_mod(s, &b.str_or("folder", "mods"), std::path::Path::new(&b.str_or("path", ""))).map(|m| done().with("note", m)))
         }
-        (["mod-remove"], true) => res(extras::remove_mod(s, &b.str_or("folder", "mods"), &b.str_or("file", "")).map(|_| done())),
+        (["mod-remove"], true) => res({ crate::modhub::safety(s); extras::remove_mod(s, &b.str_or("folder", "mods"), &b.str_or("file", "")) }.map(|_| done())),
         (["jar-path"], true) => {
             if remote {
                 return err(400, "Only on the PC.");

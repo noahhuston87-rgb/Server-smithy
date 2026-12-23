@@ -469,6 +469,10 @@ impl Gui {
 
     // ---------------------------------------------------------------- Minecraft mods
     pub fn tab_mods(&mut self, ui: &mut Ui, s: &Json) {
+        if self.mod_views(ui) {
+            return self.mod_browser(ui, s);
+        }
+        self.mod_tools(ui, s);
         let mut f = self.ui.mod_folder.clone();
         let up = s.str_or("status", "") == "running";
         ui.horizontal(|ui| {
@@ -567,6 +571,10 @@ impl Gui {
             empty(ui, ic::PUZZLE_PIECE, "No server mods for this game", "This game's server doesn't load mods. Its own settings are on the Game Settings and Config Files tabs.");
             return;
         }
+        if self.mod_views(ui) {
+            return self.mod_browser(ui, s);
+        }
+        self.mod_tools(ui, s);
         let n = m.str_or("note", "");
         if !n.is_empty() {
             note(ui, LINK, ic::INFO, &n);
@@ -581,10 +589,17 @@ impl Gui {
                     gfield(ui, &mut d, f);
                 }
                 ui.add_space(4.0);
-                help(ui, "After changing these, press Update / repair so Server Smithy downloads what they need.");
-                if btn_if(ui, !up && d.0.is_empty(), format!("{}  Update / repair", ic::ARROWS_CLOCKWISE)).clicked() {
-                    self.act(&self.path("update"), Json::obj(), "");
-                    self.tab = "console".into();
+                // A switch or a list does the whole job at once; typed text waits for Save
+                let picks = d.0.keys().all(|k| opts.iter().any(|f| f.str_or("k", "") == *k && ["bool", "enum"].contains(&f.str_or("t", "").as_str())));
+                if d.0.is_empty() {
+                    help(ui, "Changing one of these downloads or removes what it needs right away.");
+                } else if up {
+                    help(ui, "Stop the server, then press Save. What this needs is downloaded with the next Update / repair.");
+                } else if picks {
+                    let vals = d.0.iter().fold(Json::obj(), |j, (k, v)| j.with(k, v.as_str()));
+                    d.0.clear();
+                    let u = self.path("update");
+                    self.act_then(&self.path("gset"), Json::obj().with("values", vals), move |g, _| g.act(&u, Json::obj(), "Getting what this needs. The bar at the top shows how far it is."));
                 }
             });
             *self.draft("gmods") = d;
@@ -724,7 +739,29 @@ impl Gui {
             empty(ui, ic::SLIDERS_HORIZONTAL, "No built-in settings", "This server is set up through its own files. Look on the Config Files tab after the first start.");
             return;
         }
-        let q = self.search_box(ui, "gset", "Search every setting", 320.0);
+        let main = all.iter().filter(|f| f.get("m").is_some()).count() >= 3;
+        let mut q = String::new();
+        ui.horizontal(|ui| {
+            q = self.search_box(ui, "gset", "Search every setting", 320.0);
+            if main && q.is_empty() {
+                let mut v = if self.ui.set_all { "all" } else { "main" }.to_string();
+                segment(ui, &[("main", "Main"), ("all", "Advanced")], &mut v);
+                self.ui.set_all = v == "all";
+            }
+        });
+        if main && q.is_empty() && !self.ui.set_all {
+            ui.add_space(4.0);
+            let mut l: Vec<Json> = all.iter().filter(|f| f.get("m").is_some()).map(|f| { let p = f.str_or("pl", ""); if p.is_empty() { f.clone() } else { f.clone().with("l", p) } }).collect();
+            l.sort_by_key(|f| f.i64_or("m", 0));
+            let mut d = std::mem::take(self.draft("gset"));
+            for f in &l {
+                gfield(ui, &mut d, f);
+            }
+            *self.draft("gset") = d;
+            ui.add_space(8.0);
+            help(ui, format!("{} more settings are under Advanced.", all.len() - l.len()));
+            return;
+        }
         let group = |f: &Json| { let c = f.str_or("c", ""); if c.is_empty() { "General".to_string() } else { c } };
         let mut groups: Vec<String> = vec![];
         for f in &all {

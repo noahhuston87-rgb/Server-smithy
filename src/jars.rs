@@ -294,6 +294,10 @@ pub fn install(server: Arc<Server>, loader: String, mc: String, lver: String) {
     });
 }
 
+pub fn java_path(server: &Server) -> String {
+    let j = java_of(server);
+    if j == "java" { String::new() } else { j }
+}
 fn java_of(server: &Server) -> String {
     resolve_java(&server.p().str_or("java", "auto"), &server.mc_version())
 }

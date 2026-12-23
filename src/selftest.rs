@@ -50,7 +50,72 @@ fn minecraft(app: &Arc<App>, loader: &str) -> Result<String, String> {
     if out.to_lowercase().contains("eula") { Ok(format!("{mc} installed and Java starts it; waits for the licence")) } else { Err("didn't get as far as the licence".into()) }
 }
 
+/// "hub:valheim:Jotunn": search the game's mod site, install a result into an empty server,
+/// look for updates of an old copy, and take it out again.
+fn hub(app: &Arc<App>, what: &str) -> Result<String, String> {
+    let (game, q) = what.split_once(':').unwrap_or((what, ""));
+    let s = if game == "minecraft" {
+        let s = crate::newsrv::create(app, &Json::obj().with("name", "hub mc"))?;
+        let mut p = s.profile.lock().unwrap();
+        p.set("loader", "fabric");
+        p.set("mc_version", "1.20.1");
+        drop(p);
+        s
+    } else {
+        crate::games::create(app, &Json::obj().with("game", game).with("name", format!("hub {game}")))?
+    };
+    let top = crate::modhub::search(&s, "", 1)?;
+    let n = top.get("list").and_then(|l| l.as_arr()).map(|l| l.len()).unwrap_or(0);
+    let r = crate::modhub::search(&s, q, 1)?;
+    let l = r.get("list").and_then(|l| l.as_arr()).cloned().unwrap_or_default();
+    for x in l.iter().take(4) {
+        println!("  {}", x.to_string().chars().take(420).collect::<String>());
+    }
+    let first = l.first().ok_or("nothing found")?;
+    let m = crate::modhub::install(app, &s, &first.str_or("id", ""))?;
+    let rec = crate::modhub::records(&s);
+    println!("  {m}\n  {}", Json::Arr(rec.clone()).to_string().chars().take(900).collect::<String>());
+    if r.str_or("site", "").contains("Workshop") {
+        return Ok(format!("{n} popular, {} found, {m}", l.len()));
+    }
+    if rec.is_empty() {
+        return Err("installed, but not in the list".into());
+    }
+    // Pretend it's an old version
+    let f = s.root.join("smithy-mods.json");
+    let t = crate::util::read_string(&f).unwrap_or_default();
+    let v = rec[rec.len() - 1].str_or("version", "");
+    std::fs::write(&f, t.replace(&format!("\"{}\"", v), "\"0.0.1\"")).map_err(|e| e.to_string())?;
+    let up = crate::modhub::updates(&s)?.as_arr().map(|a| a.len()).unwrap_or(0);
+    while s.status() == Status::Installing {
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    let done = crate::modhub::update_all(&s)?;
+    let after = crate::modhub::updates(&s)?.as_arr().map(|a| a.len()).unwrap_or(9);
+    if up == 0 || after != 0 {
+        return Err(format!("updates: {up} before, {after} after ({done})"));
+    }
+    Ok(format!("{n} popular, {} found, {} installed, {done}", l.len(), rec.len()))
+}
+
+/// What the "Can friends join?" check says on this machine.
+fn friends(app: &Arc<App>) -> Result<String, String> {
+    let s = crate::newsrv::create(app, &Json::obj().with("name", "friends"))?;
+    let j = crate::router::check(app, &s);
+    println!("{}", j.pretty());
+    crate::sys::open_firewall(&s.name(), &crate::router::public_ports(&s))?;
+    let k = crate::router::check(app, &s);
+    println!("{}", k.pretty());
+    if k.to_string().contains("Windows Firewall lets players in") { Ok(k.str_or("summary", "")) } else { Err("the firewall rule wasn't seen".into()) }
+}
+
 fn one(app: &Arc<App>, id: &str) -> Result<String, String> {
+    if let Some(l) = id.strip_prefix("hub:") {
+        return hub(app, l);
+    }
+    if id == "friends" {
+        return friends(app);
+    }
     if let Some(l) = id.strip_prefix("minecraft:") {
         return minecraft(app, l);
     }
@@ -126,6 +191,20 @@ fn one(app: &Arc<App>, id: &str) -> Result<String, String> {
             }
             println!("[found] {w}");
         }
+        // Ask it who's on, like a game's server browser does
+        let mut live = None;
+        for _ in 0..8 {
+            live = crate::query::of(&s, 700);
+            if live.is_some() {
+                break;
+            }
+            std::thread::sleep(Duration::from_secs(3));
+        }
+        let live = live.map(|l| format!("answers players on {}: \"{}\" {}/{} {}", l.port, l.name, l.players, l.max, l.map)).unwrap_or("no answer to a player query".into());
+        let win = crate::sys::visible_windows(s.rt.lock().unwrap().pid);
+        if !win.is_empty() {
+            println!("[window] {}", win.join(" | "));
+        }
         let open: Vec<String> = crate::sys::listening().into_iter().filter(|l| s.all_ports().iter().any(|p| p.port == l.1)).map(|l| format!("{}/{}", l.0, l.1)).collect();
         let t = Instant::now();
         s.stop();
@@ -135,7 +214,7 @@ fn one(app: &Arc<App>, id: &str) -> Result<String, String> {
         let how = if s.is_running() { "did NOT stop".to_string() } else { format!("stopped in {}s", t.elapsed().as_secs()) };
         show();
         let ch = crate::games::changed_files(&s).len();
-        Ok(format!("up in {up}s, ports {:?}, {how}, {ch} files to back up", open))
+        Ok(format!("up in {up}s, ports {:?}, {how}, {ch} files to back up, {live}", open))
     })();
     show();
     if r.is_err() {

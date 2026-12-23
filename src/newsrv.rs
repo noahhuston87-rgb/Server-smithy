@@ -519,7 +519,7 @@ pub fn start_curseforge(app: &Arc<App>, server: Arc<Server>, mod_id: i64, file_i
     });
 }
 
-fn urlenc(s: &str) -> String {
+pub fn urlenc(s: &str) -> String {
     let mut o = String::new();
     for b in s.bytes() {
         if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) {

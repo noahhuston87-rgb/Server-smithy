@@ -53,7 +53,7 @@ pub fn list(server: &Server) -> Json {
             }
             let p = e.path();
             let size = p.metadata().map(|m| m.len()).unwrap_or(0);
-            let kind = if n.contains("pre-restore") { "pre-restore" } else if n.contains(" auto") { "auto" } else { "manual" };
+            let kind = if n.contains("pre-restore") { "pre-restore" } else if n.contains(" before-mods") { "before-mods" } else if n.contains(" before-update") { "before-update" } else if n.contains(" auto") { "auto" } else { "manual" };
             v.push(
                 Json::obj()
                     .with("file", n.clone())
@@ -106,7 +106,25 @@ pub fn delete(server: &Server, file: &str) -> Result<(), String> {
     let p = safe_backup(server, file)?;
     std::fs::remove_file(&p).map_err(|e| e.to_string())?;
     let _ = std::fs::remove_file(keep_path(&p));
+    let _ = std::fs::remove_dir_all(crate::modhub::undo_dir(server, file));
     Ok(())
+}
+
+/// A copy from before a game update, unless nothing was played since the last one.
+pub fn before_update(s: &Arc<Server>) {
+    let p = s.p();
+    if !p.get("backup").map(|b| b.bool_or("safety", true)).unwrap_or(true) || p.i64_or("last_start", 0) <= p.i64_or("update_saved", 0) {
+        return;
+    }
+    s.set_progress("Backing up before the update", -1.0);
+    match create(s, "before-update", true) {
+        Ok(_) => {
+            s.profile.lock().unwrap().set("update_saved", util::now_secs());
+            s.save_profile();
+        }
+        Err(e) if e.contains("start the server once") => {}
+        Err(e) => s.note(&format!("Couldn't back up before the update: {}", e)),
+    }
 }
 
 /// Make a backup now (blocking). kind: "manual" | "auto" | "pre-restore"
@@ -343,7 +361,7 @@ pub fn restore(server: &Arc<Server>, file: &str, with_settings: bool) -> Result<
         rt.backup_running = false;
         rt.backup_progress.clear();
     }
-    let n = r?;
+    let n = r? + if with_settings { crate::modhub::restore_mods(server, file)? } else { 0 };
     let msg = format!("Restored {} files from {}", n, file);
     server.note(&msg);
     Ok(msg)
@@ -365,6 +383,7 @@ pub fn cleanup(server: &Server) {
     let newest = all.iter().map(|j| j.i64_or("time", 0)).max().unwrap_or(0);
     let mut removed: Vec<String> = vec![];
     let mut auto_seen = 0usize;
+    let mut safe_seen = std::collections::HashMap::<String, usize>::new();
     for j in &all {
         if j.bool_or("keep", false) {
             continue;
@@ -376,9 +395,15 @@ pub fn cleanup(server: &Server) {
             auto_seen += 1;
             over_count = auto_seen > keep_n;
         }
+        let kind = j.str_or("kind", "");
+        if kind.starts_with("before-") {
+            let n = safe_seen.entry(kind).or_default();
+            *n += 1;
+            over_count = *n > 5;
+        }
         if too_old || over_count {
             if delete(server, &f).is_ok() {
-                removed.push(format!("{} ({})", f, if too_old { format!("more than {} days older than newest", days) } else { format!("over the keep-{} limit", keep_n) }));
+                removed.push(format!("{} ({})", f, if too_old { format!("more than {} days older than newest", days) } else { format!("over the keep-{} limit", if j.str_or("kind", "") == "auto" { keep_n } else { 5 }) }));
             }
         }
     }
