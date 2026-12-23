@@ -148,7 +148,7 @@ jobs:
 
             ---
             ⚠️ **Testing phase** - keep backups of your servers.
-            ⚠️ **Port forwarding is still up to you** - see the README for how to open your ports.
+            ⚠️ **Friends outside your home need open ports** - press *Join → Check now* on a server to see what is in the way.
 
             **New here?** Download `ServerSmithy-Setup.exe` and run it.
             **Already have Server Smithy 3.1 or newer?** Settings → Update the app… → *Update from GitHub*.

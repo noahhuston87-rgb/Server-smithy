@@ -3,9 +3,9 @@ SERVER SMITHY 4
 Run a server for any of 200 games on your own Windows PC.
 
 !! TESTING PHASE: things may change or break. Keep backups of your servers.
-!! PORT FORWARDING IS NOT AUTOMATIC: friends outside your home can't join until
-   you forward each server's ports on your router. The Join button on a
-   server's page lists them. Steps:
+!! FRIENDS OUTSIDE YOUR HOME need open ports. On a server's page press Join,
+   then Check now: it says what's in the way and can open the ports on routers
+   that allow it. Otherwise forward them yourself. Steps:
    https://github.com/noahhuston87-rgb/Server-smithy#letting-friends-join-port-forwarding
 
 START

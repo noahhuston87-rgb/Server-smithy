@@ -11,9 +11,9 @@
 > for you), and don't rely on it yet where losing progress would be a big deal. Please report anything that goes wrong.
 
 > [!IMPORTANT]
-> **Port forwarding still has to be done by you.**
-> Server Smithy runs the servers, but it can't change your router. Until you forward the ports, only people on your own
-> network can join. See [Letting friends join](#letting-friends-join-port-forwarding).
+> **Friends outside your home need open ports.**
+> Server Smithy can open them on routers that allow it (UPnP), if you switch that on. On other routers port forwarding still
+> has to be done by you. Until then, only people on your own network can join. See [Letting friends join](#letting-friends-join-port-forwarding).
 
 ---
 
@@ -37,12 +37,12 @@ official site, sets it up, picks free ports and starts it.
 |---|---|
 | **Console** | Live log with search and filters, command line with history, quick-action buttons. Minecraft also gets a command list and suggestions while you type, modded items included. |
 | **Game Settings** | The game's own options as switches, numbers and lists, with search. |
-| **Mods** | Drop files in, switch mods on and off, add Steam Workshop links and collections, set the load order. |
+| **Mods** | Search and add mods inside the app (Modrinth, Thunderstore, uMod, ficsit.app, the Vintage Story mod database, ContentDB and the Steam Workshop), update them together, and undo a change that broke something. Or drop files in, switch them on and off, set the load order. |
 | **Config Files** | Every settings file of the server, as a form or as text, with search across all of them. |
 | **Restarts** | Start again after a crash, scheduled restarts with warnings to players. |
-| **Backups** | By hand or automatic, restore, "keep forever", automatic clean-up. |
+| **Backups** | By hand or automatic, always one before game updates and mod changes, restore, "keep forever", automatic clean-up. |
 | **Diagnostics** | Health checks for every server, plus *Ask Claude* to help read a crash. |
-| **Join** | The addresses to give friends, the ports to forward, a Windows Firewall button, and an overlay for your game. |
+| **Join** | The addresses to give friends, a "Can friends join?" check, ports opened on your router, a Windows Firewall button, and an overlay for your game. |
 | **Minecraft extras** | Java downloads, mod loaders, Modrinth and CurseForge modpacks, game rules, player and character editor, sleep mode, launchers. |
 | **Web remote** | An optional, password-protected page for your phone. Off until you turn it on. |
 
@@ -91,12 +91,14 @@ uninstalling never deletes them.
 ## Letting friends join (port forwarding)
 
 > [!IMPORTANT]
-> This part is **not automated**. You have to set it up yourself, once per port.
+> **Try this first:** press **Join → Check now** on the server's page. It checks the server, Windows Firewall and your router and says
+> what's in the way. If your router allows it, **Open the ports on my router** does the forwarding while the server runs.
+> If it doesn't, set it up yourself, once per port, as below.
 
 Each server uses one or more ports. **Join** on the server's page lists exactly which ones to open.
 For friends outside your home to join, that port has to be opened in **two** places:
 
-**1. Windows Firewall.** Press **Join → Open Windows Firewall** on the server's page and approve the Windows prompt. Server Smithy adds a rule for that server's ports only.
+**1. Windows Firewall.** Press **Join → Allow in Windows Firewall** on the server's page and approve the Windows prompt. Server Smithy adds a rule for that server's ports only.
 
 **2. Your router.** Log into your router (usually `192.168.1.1` or `192.168.0.1` in a browser) and find *Port Forwarding* (sometimes called *Virtual Server*, *NAT* or *Applications*). Add a rule:
 
@@ -127,7 +129,7 @@ make-installer.bat     :: also makes ServerSmithy-Setup.exe
 ### Publishing a new version
 
 1. Change `version` in `Cargo.toml` and push to `main`.
-2. On GitHub: **Releases → Draft a new release**, type a tag with the version number in it (e.g. `v4.0.0`), and click **Publish release**.
+2. On GitHub: **Releases → Draft a new release**, type a tag with the version number in it (e.g. `v4.1.0`), and click **Publish release**.
 3. GitHub builds the app and attaches it to the release in a few minutes. Everyone's app then offers the update.
 
 ### Checking the games
@@ -139,6 +141,9 @@ make-installer.bat     :: also makes ServerSmithy-Setup.exe
 ```
 src/gui/        The window: every screen, drawn natively with egui
 src/games.rs    Creating, installing, configuring and starting any game
+src/modhub.rs   Finding, installing and updating mods from mod sites
+src/router.rs   Opening ports on the router, and the "Can friends join?" check
+src/query.rs    Asking running servers who is on
 src/gamemods.rs Mods and Workshop for every game but Minecraft
 src/data/       The game list and recipes (made by tools/build_catalog.py)
 src/doctor.rs   Minecraft self-check and self-repair

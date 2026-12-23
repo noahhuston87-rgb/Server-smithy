@@ -500,7 +500,7 @@ pub fn apply_configs(s: &Server) -> Vec<String> {
         let key = c.str_or("file", "");
         let last = hashes.str_or(&key, "");
         if let Some(t) = &now {
-            if !last.is_empty() && hash(t) != last {
+            if s.p().i64_or("last_start", 0) > 0 && !last.is_empty() && hash(t) != last {
                 let m = format!("{} was edited by hand, so the Settings tab no longer writes it. Delete the file to go back.", path.file_name().unwrap_or_default().to_string_lossy());
                 notes.push(m);
                 continue;
