@@ -3431,7 +3431,7 @@ dependencies = [
 
 [[package]]
 name = "server-smithy"
-version = "4.2.3"
+version = "4.2.4"
 dependencies = [
  "eframe",
  "egui-phosphor",

@@ -482,6 +482,10 @@ impl Gui {
                 ui.close();
             }
         }
+        if s.bool_or("minecraft", true) && ui.add_enabled(!up && st != "installing", Button::new(format!("{}  Add missing mod loader", ic::WRENCH))).clicked() {
+            self.add_missing_loader(&id);
+            ui.close();
+        }
         if !s.bool_or("minecraft", true) {
             let u = s.i64_or("installed_at", 0) > 0;
             if ui.add_enabled(!up && st != "installing", Button::new(format!("{}  {}", ic::ARROWS_CLOCKWISE, if u { "Update / repair" } else { "Install" }))).clicked() {
@@ -762,7 +766,8 @@ impl Gui {
                     let c = if t.bad { BAD } else { GOOD };
                     let r = Frame::new().fill(Color32::from_rgb(26, 28, 31)).stroke(Stroke::new(1.0, c.gamma_multiply(0.5))).corner_radius(6).shadow(ctx.global_style().visuals.popup_shadow).inner_margin(Margin::symmetric(14, 10)).show(ui, |ui| {
                         ui.set_max_width(400.0);
-                        ui.horizontal_top(|ui| {
+                        // horizontal_top would stretch it to the top of the window here
+                        ui.allocate_ui_with_layout(vec2(ui.available_width(), 18.0), Layout::left_to_right(Align::Min), |ui| {
                             ui.label(RichText::new(if t.bad { ic::WARNING_CIRCLE } else { ic::CHECK_CIRCLE }).color(c).size(17.0));
                             ui.add(Label::new(&t.text).wrap());
                         });

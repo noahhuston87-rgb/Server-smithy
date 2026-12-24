@@ -568,7 +568,7 @@ pub fn check_mods(s: &Server) -> usize {
 
 // ---------------------------------------------------------------- launch files
 /// Every library a Forge/NeoForge args file needs is really there.
-fn missing_libraries(dir: &Path, argsfile: &str) -> Vec<String> {
+pub fn missing_libraries(dir: &Path, argsfile: &str) -> Vec<String> {
     let Some(t) = util::read_string(&dir.join(argsfile)) else { return vec![argsfile.to_string()] };
     let sep = if cfg!(windows) { ';' } else { ':' };
     let mut miss = vec![];
@@ -584,21 +584,13 @@ fn missing_libraries(dir: &Path, argsfile: &str) -> Vec<String> {
 }
 
 fn loader_to_install(s: &Server) -> Option<(String, String, String)> {
-    let dir = s.dir();
-    if let Some(m) = crate::jars::modpack_info(&dir) {
-        let l = m.str_or("loader", "");
-        if !l.is_empty() {
-            return Some((l, m.str_or("mc_version", ""), m.str_or("loader_version", "")));
-        }
-    }
     let p = s.p();
-    let loader = p.str_or("loader", "");
-    let mc = p.str_or("mc_version", "");
-    if !loader.is_empty() && loader != "plugins" && !mc.is_empty() {
-        let loader = if loader == "vanilla" { "vanilla".to_string() } else { loader };
+    let (loader, mc) = (p.str_or("loader", ""), p.str_or("mc_version", ""));
+    let found = crate::jars::loader_wanted(&s.dir(), &mc);
+    if found.is_none() && !loader.is_empty() && loader != "plugins" && !mc.is_empty() {
         return Some((loader, mc, p.str_or("loader_version", "")));
     }
-    None
+    found
 }
 
 /// Run a repair in the background, then start the server when it's done.
@@ -682,6 +674,21 @@ pub fn preflight(s: &Arc<Server>) -> Result<(), String> {
     if !dir.is_dir() {
         return Err(format!("The server folder is missing: {}", dir.display()));
     }
+    // Older versions of Server Smithy read "neoforge 21.1.268" as Minecraft 1.268
+    if let Some(v) = crate::jars::find_args_file(&dir).and_then(|a| crate::jars::args_file_version(&a)).filter(|v| *v != s.mc_version()) {
+        say(s, &format!("This is a Minecraft {} server.", v));
+        s.profile.lock().unwrap().set("mc_version", v);
+        s.save_profile();
+    }
+
+    // Set to start from a .jar, but this pack starts from its mod loader's files
+    let p = s.p();
+    let jar = p.str_or("jar", "");
+    if p.str_or("launch_type", "auto") == "jar" && (jar.is_empty() || !dir.join(&jar).is_file()) && crate::jars::detect_server(&dir).get("jar").is_none() && crate::jars::find_args_file(&dir).is_some() {
+        say(s, "There is no server .jar, but the mod loader is installed. Starting with that instead.");
+        s.profile.lock().unwrap().set("launch_type", "auto");
+        s.save_profile();
+    }
     let p = s.p();
     let lt = p.str_or("launch_type", "auto");
 
@@ -707,7 +714,7 @@ pub fn preflight(s: &Arc<Server>) -> Result<(), String> {
                 let what = format!("Installing {} {} {} because the files needed to start are missing.", loader, mc, lv);
                 return Err(repair_then_start(s, &what, move |s| crate::jars::do_install(s, &loader, &mc, &lv).map(|_| ())));
             }
-            return Err("The files needed to start are missing and Server Smithy can't tell which mod loader this pack uses. Use \"Install mod loader\" on the Launch & RAM tab.".into());
+            return Err("The files needed to start are missing and Server Smithy can't tell which mod loader this pack uses. Press \"Install a loader\" on the Launch & RAM tab.".into());
         }
         // A runnable jar that's empty or damaged.
         if argsfile.is_none() && !jar.is_empty() {
@@ -719,13 +726,6 @@ pub fn preflight(s: &Arc<Server>) -> Result<(), String> {
                 }
             }
         }
-    }
-
-    // Older versions of Server Smithy read "neoforge 21.1.268" as Minecraft 1.268
-    if let Some(v) = crate::jars::find_args_file(&dir).and_then(|a| crate::jars::args_file_version(&a)).filter(|v| *v != s.mc_version()) {
-        say(s, &format!("This is a Minecraft {} server.", v));
-        s.profile.lock().unwrap().set("mc_version", v);
-        s.save_profile();
     }
 
     // 2. Java.

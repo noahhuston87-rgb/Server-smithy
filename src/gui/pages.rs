@@ -408,6 +408,13 @@ impl Gui {
                         }
                     });
                 }
+                if d.bool_or("minecraft", false) {
+                    ui.add_space(4.0);
+                    let st = d.str_or("status", "");
+                    if btn_if(ui, st == "stopped" || st == "crashed", format!("{}  Add missing mod loader", ic::WRENCH)).on_hover_text("Finds out which Forge, NeoForge or Fabric this pack needs and installs it").clicked() {
+                        self.add_missing_loader(&id);
+                    }
+                }
                 let er = d.get("errors").and_then(|x| x.as_arr()).cloned().unwrap_or_default();
                 if !er.is_empty() {
                     CollapsingHeader::new(format!("Recent errors in the log ({})", er.len())).id_salt(("err", &id)).show(ui, |ui| {

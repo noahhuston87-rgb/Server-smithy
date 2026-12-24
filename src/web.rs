@@ -835,6 +835,10 @@ fn server_api(app: &Arc<App>, s: &Arc<Server>, rest: &[&str], post: bool, req: &
             jars::install(s.clone(), b.str_or("loader", ""), b.str_or("mc_version", ""), b.str_or("loader_version", ""));
             ok(done())
         }
+        (["fix-loader"], true) => res(jars::add_missing_loader(s).map(|r| match r {
+            Some((busy, note)) => done().with("installing", busy).with("note", note),
+            None => done().with("pick", true),
+        })),
         (["upload-jar"], true) => res(upload_jar(s, &req.q("name"), &req.body)),
         (["detect"], true) => {
             {

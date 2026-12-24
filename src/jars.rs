@@ -183,6 +183,81 @@ pub fn modpack_info(dir: &Path) -> Option<Json> {
     None
 }
 
+/// Which mod loader this folder's pack wants: (loader, Minecraft version, loader version).
+/// From the pack's own files, then its start scripts, then the mods themselves.
+pub fn loader_wanted(dir: &Path, mc_set: &str) -> Option<(String, String, String)> {
+    if let Some(m) = modpack_info(dir).filter(|m| !m.str_or("loader", "").is_empty()) {
+        return Some((m.str_or("loader", ""), m.str_or("mc_version", ""), m.str_or("loader_version", "")));
+    }
+    let rx = |r: &str| fancy_regex::Regex::new(r).unwrap();
+    let neo = rx(r"(?i)neoforge(?:_VERSION\s*=\s*[\x22']?|[-/])(\d+\.\d+(?:\.\d+)*(?:-beta)?)");
+    let forge = rx(r"(?i)(?:minecraftforge/forge/|[\s/\x22=]forge-)(1\.\d+(?:\.\d+)?)-(\d+\.\d+(?:\.\d+)*)");
+    let mut files: Vec<PathBuf> = std::fs::read_dir(dir).map(|r| r.flatten().map(|e| e.path()).collect()).unwrap_or_default();
+    files.retain(|p| {
+        let e = p.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+        ["bat", "cmd", "sh", "ps1", "cfg", "conf", "yaml", "yml", "json", "toml"].contains(&e.as_str()) && p.metadata().map(|m| m.len() < 300_000).unwrap_or(false)
+    });
+    files.sort();
+    for f in &files {
+        let t = util::read_string(f).unwrap_or_default();
+        if let Some(v) = neo.captures(&t).ok().flatten().and_then(|c| c.get(1)).map(|m| m.as_str().to_string()) {
+            if let Some(mc) = args_file_version(&format!("libraries/net/neoforged/neoforge/{}/x", v)) {
+                return Some(("neoforge".into(), mc, v));
+            }
+        }
+        if let Some(c) = forge.captures(&t).ok().flatten() {
+            return Some(("forge".into(), c[1].to_string(), c[2].to_string()));
+        }
+    }
+    // The mods say which loader, and usually which Minecraft
+    let (mut n, mut vers) = ([0usize; 3], std::collections::HashMap::<String, usize>::new());
+    for p in std::fs::read_dir(dir.join("mods")).map(|r| r.flatten().map(|e| e.path()).collect::<Vec<_>>()).unwrap_or_default().into_iter().filter(|p| p.extension().map(|e| e == "jar").unwrap_or(false)).take(120) {
+        let Ok(z) = ZipReader::open(&p) else { continue };
+        let has = |x: &str| z.entries.iter().any(|e| e.name == x);
+        if has("META-INF/neoforge.mods.toml") {
+            n[0] += 1;
+        } else if has("META-INF/mods.toml") || has("mcmod.info") {
+            n[1] += 1;
+        } else if has("fabric.mod.json") {
+            n[2] += 1;
+        }
+        if let Some(v) = version_in(&p.file_name().unwrap_or_default().to_string_lossy()).filter(|v| (7..=21).contains(&crate::server::mc_minor(v)) || crate::server::mc_minor(v) >= 26) {
+            *vers.entry(v).or_default() += 1;
+        }
+    }
+    let top = n.iter().max().copied().filter(|m| *m > 0)?;
+    let loader = ["neoforge", "forge", "fabric"][n.iter().position(|x| *x == top)?];
+    let mc = if mc_set.is_empty() { vers.into_iter().filter(|x| x.1 >= 2).max_by_key(|x| x.1)?.0 } else { mc_set.to_string() };
+    Some((loader.into(), mc, String::new()))
+}
+
+/// The "Add missing mod loader" button. Some(what) when an install was started or wasn't
+/// needed, None when only the user can say which loader it is.
+pub fn add_missing_loader(server: &Arc<Server>) -> Result<Option<(bool, String)>, String> {
+    if server.is_running() {
+        return Err("Stop the server first.".into());
+    }
+    let dir = server.dir();
+    if let Some(af) = find_args_file(&dir).filter(|af| crate::doctor::missing_libraries(&dir, af).is_empty()) {
+        let what = af.split('/').skip(3).take(2).collect::<Vec<_>>().join(" ");
+        {
+            let mut p = server.profile.lock().unwrap();
+            p.set("launch_type", "auto");
+            p.set("jar", "");
+            p.set("loader", if af.contains("neoforged") { "neoforge" } else { "forge" });
+            if let Some(v) = args_file_version(&af) {
+                p.set("mc_version", v);
+            }
+        }
+        server.save_profile();
+        return Ok(Some((false, format!("The mod loader is there ({}). The server is set to start with it.", what))));
+    }
+    let Some((l, mc, lv)) = loader_wanted(&dir, &server.mc_version()) else { return Ok(None) };
+    let msg = format!("Installing {} {} for Minecraft {}. Watch the Console.", l, lv, mc).replace("  ", " ");
+    install(server.clone(), l, mc, lv);
+    Ok(Some((true, msg)))
+}
+
 /// Look at a server folder and guess jar/version/loader.
 pub fn detect_server(dir: &Path) -> Json {
     let mut out = Json::obj();
@@ -553,6 +628,27 @@ pub fn find_javas() -> Vec<Json> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn finds_the_loader() {
+        let d = std::env::temp_dir().join(format!("smithy-loader-{}", util::now_ms()));
+        let w = |t: &str| { let _ = std::fs::remove_dir_all(&d); std::fs::create_dir_all(d.join("mods")).unwrap(); if !t.is_empty() { std::fs::write(d.join("startserver.bat"), t).unwrap(); } };
+        let is = |l: &str, m: &str, v: &str| Some((l.to_string(), m.to_string(), v.to_string()));
+        w("@echo off\r\nset NEOFORGE_VERSION=21.1.268\r\nset INSTALLER=\"%~dp0neoforge-%NEOFORGE_VERSION%-installer.jar\"");
+        assert_eq!(loader_wanted(&d, "1.268"), is("neoforge", "1.21.1", "21.1.268"));
+        w("java @user_jvm_args.txt @libraries/net/minecraftforge/forge/1.20.1-47.4.0/win_args.txt %*");
+        assert_eq!(loader_wanted(&d, ""), is("forge", "1.20.1", "47.4.0"));
+        w("java -jar forge-1.18.2-40.3.12-installer.jar --installServer");
+        assert_eq!(loader_wanted(&d, ""), is("forge", "1.18.2", "40.3.12"));
+        w("java -jar server.jar");
+        assert_eq!(loader_wanted(&d, "1.20.1"), None);
+        for i in 0..3 {
+            let mut z = crate::zip::ZipWriter::create(&d.join("mods").join(format!("mod{}-fabric-1.20.1-2.0.jar", i))).unwrap();
+            z.add_bytes("fabric.mod.json", b"{}", 0).unwrap();
+            z.finish().unwrap();
+        }
+        assert_eq!(loader_wanted(&d, ""), is("fabric", "1.20.1", ""));
+        let _ = std::fs::remove_dir_all(&d);
+    }
     #[test]
     fn neoforge_versions() {
         let f = |v: &str| args_file_version(&format!("libraries/net/neoforged/neoforge/{}/win_args.txt", v));

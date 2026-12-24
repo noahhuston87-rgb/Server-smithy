@@ -586,7 +586,7 @@ impl Server {
                 jar
             };
             if jar.is_empty() {
-                return Err("No server .jar found. Use \"Add server .jar\" or \"Install mod loader\" first.".into());
+                return Err("No server .jar found. Press \"Add missing mod loader\" on the Launch & RAM tab or the Diagnostics page.".into());
             }
             args.push("-jar".into());
             args.push(jar);

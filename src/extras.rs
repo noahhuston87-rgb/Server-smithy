@@ -471,7 +471,7 @@ pub fn diagnostics(server: &Server) -> Json {
     } else if let Some(a) = det.get("args_file").and_then(|j| j.as_str()) {
         add("ok", "Forge/NeoForge install found".into(), a.to_string());
     } else {
-        add("bad", "No server jar".into(), "Use Add server .jar or Install mod loader on the Launch & RAM tab.".into());
+        add("bad", "No server jar".into(), "Press Add missing mod loader below.".into());
     }
     // Port
     let port = server.port();
@@ -521,6 +521,7 @@ pub fn diagnostics(server: &Server) -> Json {
         .with("id", server.id.clone())
         .with("name", server.name())
         .with("mc_version", mc)
+        .with("minecraft", true)
         .with("game", server.game_name())
         .with("status", server.status().as_str())
         .with("worst", worst)

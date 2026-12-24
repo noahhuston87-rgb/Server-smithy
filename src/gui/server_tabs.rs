@@ -217,6 +217,11 @@ impl Gui {
                     }
                 });
             });
+            row(ui, "Mod loader", |ui| {
+                if btn_if(ui, s.str_or("status", "") == "stopped" || s.str_or("status", "") == "crashed", "Add missing mod loader").on_hover_text("Finds out which Forge, NeoForge or Fabric this pack needs and installs it").clicked() {
+                    self.add_missing_loader(&s.str_or("id", ""));
+                }
+            });
             row(ui, "Minecraft version", |ui| {
                 ui.horizontal(|ui| {
                     d.text(ui, "s:mc_version", &p.str_or("mc_version", ""), 110.0);
@@ -291,6 +296,21 @@ impl Gui {
             help(ui, "A sleeping server uses no memory and still shows in players' server lists. Joining wakes it up, which takes about a minute.");
         });
         *self.draft("launch") = d;
+    }
+    /// One click: find out which loader the pack wants and put it in.
+    pub fn add_missing_loader(&mut self, id: &str) {
+        self.select(id);
+        self.act_then(&self.path("fix-loader"), Json::obj(), |g, j| {
+            if j.bool_or("pick", false) {
+                let i = g.info().map(|i| (*i).clone()).unwrap_or_else(Json::obj);
+                let get = |k: &str| i.get(k).cloned().unwrap_or_else(Json::obj);
+                g.toast("Couldn't tell which mod loader this needs. Pick it here.");
+                g.install_loader(&get("detect"), &get("profile"));
+                return;
+            }
+            g.tab = if j.bool_or("installing", false) { "console" } else { "launch" }.into();
+            g.toast(&j.str_or("note", ""));
+        });
     }
     fn install_loader(&mut self, det: &Json, p: &Json) {
         let mp = det.get("modpack").filter(|m| matches!(m, Json::Obj(_))).cloned().unwrap_or_else(Json::obj);
