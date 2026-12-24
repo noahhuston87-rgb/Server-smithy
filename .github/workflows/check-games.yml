@@ -9,13 +9,14 @@ jobs:
     steps:
       - shell: pwsh
         run: |
-          gh api repos/SteamRE/DepotDownloader/releases/tags/DepotDownloader_3.4.0 --jq '.assets[]|.name+" "+.digest'
+          gh api repos/SteamRE/DepotDownloader/releases/tags/DepotDownloader_3.4.0 --jq '.published_at,.author.login,(.assets[]|[.name,(.size|tostring),.created_at,.updated_at,.uploader.login,(.download_count|tostring)]|join(" "))'
+          gh api repos/microsoft/winget-pkgs/contents/manifests/s/SteamRE/DepotDownloader --jq '.[].name'
+          gh api repos/microsoft/winget-pkgs/contents/manifests/s/SteamRE/DepotDownloader/3.4.0/SteamRE.DepotDownloader.installer.yaml -H "Accept: application/vnd.github.raw"
           curl.exe -fsSL -o dd.zip https://github.com/SteamRE/DepotDownloader/releases/download/DepotDownloader_3.4.0/DepotDownloader-windows-x64.zip
-          (Get-Item dd.zip).Length
-          certutil -hashfile dd.zip SHA256
-          Expand-Archive dd.zip dd; Get-ChildItem dd -Recurse | % { "$($_.Name) $($_.Length)" }
-          $p = Start-Process dd\DepotDownloader.exe -ArgumentList '-qr -remember-password -app 1007 -manifest-only' -RedirectStandardOutput o.txt -RedirectStandardError e.txt -PassThru -WindowStyle Hidden
-          Start-Sleep 20; $p.Kill()
-          Get-Content o.txt -TotalCount 60; Get-Content e.txt; Format-Hex o.txt -Count 700
+          Expand-Archive dd.zip dd; Get-FileHash dd.zip,dd\DepotDownloader.exe | % Hash
+          foreach ($f in 'dd.zip','dd\DepotDownloader.exe') { gh attestation verify $f --repo SteamRE/DepotDownloader; "attestation $f exit $LASTEXITCODE" }
+          gh api repos/SteamRE/DepotDownloader/contents/.github/workflows/build.yml -H "Accept: application/vnd.github.raw"
+          Get-MpComputerStatus | select AntivirusEnabled; & "$env:ProgramFiles\Windows Defender\MpCmdRun.exe" -Scan -ScanType 3 -File "$pwd\dd" -DisableRemediation
+          exit 0
         env:
           GH_TOKEN: ${{ github.token }}
