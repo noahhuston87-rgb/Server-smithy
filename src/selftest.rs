@@ -171,6 +171,8 @@ fn one(app: &Arc<App>, id: &str) -> Result<String, String> {
                 Status::Starting | Status::Installing => {}
                 // Server Smithy may be getting missing Windows parts and starting it again
                 _ if !fixing && { std::thread::sleep(Duration::from_secs(5)); s.p().bool_or("parts_tried", false) } => fixing = true,
+                // ... and reads as stopped for a moment between the two
+                _ if fixing && { std::thread::sleep(Duration::from_secs(5)); matches!(s.status(), Status::Starting | Status::Installing | Status::Running) } => {}
                 st => return Err(format!("start: ended as {} (exit {:?})", st.as_str(), s.rt.lock().unwrap().last_exit)),
             }
         }

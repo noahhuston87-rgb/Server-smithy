@@ -1,12 +1,3 @@
-# One job per line: a game id, or "minecraft:loader". Settings, mods and a line to look for
-# can follow: id;Setting=value;file=folder number:Name:text;ws=Workshop ids;want=console text
-# In a mod's text ` stands for " and ~ for ;
-# "hub:game:words" tries the mod browser, "friends" the join check.
-minecraft:paper
-garrys-mod
-valheim
 terraria
-tes3mp
-mount-and-blade-warband
-hub:valheim:Jotunn
-friends
+terraria;$MaxUsers=8
+terraria;$MaxUsers=9
