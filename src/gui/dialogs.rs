@@ -51,6 +51,7 @@ pub enum Dialog {
     Form(Form),
     Text { title: String, text: String, ask: Option<(String, String)> },
     Ask(Ask),
+    Steam(Steam),
     Delete { id: String, name: String, up: bool, typed: String, keep: bool },
     Update { info: Option<Result<Json, String>>, busy: String },
     Quick { text: String, path: String },
@@ -99,24 +100,23 @@ pub fn add_command(all: Vec<Json>) -> Dialog {
     )
 }
 
-/// Steam sign-in happens in Valve's own window; only the account name is asked here.
+/// Steam sign-in, all in this window.
+pub struct Steam {
+    pub user: String,
+    pub pass: String,
+    pub code: String,
+    pub show: bool,
+    pub err: String,
+    pub then_install: Option<String>,
+    pub ready: bool,
+}
 pub fn steam_login(g: &Gui, then_install: Option<String>) -> Dialog {
-    let user = g.app.setting("steam_user").as_str().unwrap_or("").to_string();
-    Dialog::form(
-        "Sign in to Steam",
-        "Some servers can only be downloaded by a Steam account that owns the game. Type your account name (the one you sign in with). A SteamCMD window from Valve then asks for your password and Steam Guard code. Server Smithy never sees them.",
-        vec![Field::new("user", "Account name", Kind::Text, &user, "")],
-        "Continue",
-        move |g, v| {
-            g.toast("Opening Valve's sign-in window…");
-            g.act_then("steam-signin", v, move |g, _| {
-                g.toast("Signed in to Steam");
-                if let Some(id) = then_install {
-                    g.act(&format!("s/{}/update", id), Json::obj(), "");
-                }
-            });
-        },
-    )
+    crate::steamlogin::reset();
+    let mut user = g.app.setting("steam_user").as_str().unwrap_or("").to_string();
+    if user.is_empty() {
+        user = crate::steamlogin::account_on_this_pc();
+    }
+    Dialog::Steam(Steam { user, pass: String::new(), code: String::new(), show: false, err: String::new(), then_install, ready: false })
 }
 
 impl Gui {
@@ -166,7 +166,7 @@ impl Gui {
                 ui.set_width(w.min(ctx.content_rect().width() - 80.0));
                 self.dialog(ui, &mut d)
             });
-            let esc = i + 1 == n && m.should_close() && !matches!(d, Dialog::Closing | Dialog::Ask(_) | Dialog::Quick { .. });
+            let esc = i + 1 == n && m.should_close() && !matches!(d, Dialog::Closing | Dialog::Ask(_) | Dialog::Steam(_) | Dialog::Quick { .. });
             if !(m.inner || esc) {
                 out.push(d);
             }
@@ -298,6 +298,112 @@ impl Gui {
                             self.ask_claude(&id, &q);
                             close = true;
                         }
+                    }
+                });
+            }
+            Dialog::Steam(st) => {
+                use crate::steamlogin::{self as sl, Stage};
+                title(ui, "Sign in to Steam");
+                let (mut stage, msg) = sl::status();
+                if stage == Stage::Failed {
+                    st.err = msg.clone();
+                    st.pass.clear();
+                    st.code.clear();
+                    st.ready = false;
+                    sl::reset();
+                    stage = Stage::Idle;
+                }
+                if stage != Stage::Idle {
+                    ui.ctx().request_repaint_after(std::time::Duration::from_millis(250));
+                }
+                match stage {
+                    Stage::Done => {
+                        sl::reset();
+                        self.bus.stale("settings");
+                        self.toast("Signed in to Steam");
+                        if let Some(id) = st.then_install.take() {
+                            self.act(&format!("s/{}/update", id), Json::obj(), "");
+                        }
+                        return true;
+                    }
+                    Stage::Working => {
+                        ui.add_space(8.0);
+                        ui.horizontal(|ui| {
+                            ui.add(Spinner::new().color(DIM));
+                            ui.label(dim(msg.as_str()));
+                        });
+                    }
+                    Stage::Phone => {
+                        ui.add_space(4.0);
+                        ui.label(b("Approve it on your phone").size(16.0));
+                        help(ui, "Open the Steam app on your phone and approve the sign-in. This window carries on by itself.");
+                        ui.add_space(6.0);
+                        ui.horizontal(|ui| {
+                            ui.add(Spinner::new().color(DIM));
+                            ui.label(dim("Waiting for your phone…"));
+                        });
+                    }
+                    Stage::Code => {
+                        help(ui, "Enter the Steam Guard code from the Steam app on your phone, or from the email Steam just sent you.");
+                        ui.add_space(8.0);
+                        row(ui, "Code", |ui| {
+                            let r = ui.add(input(&mut st.code, 160.0).id_salt("steam-code"));
+                            if r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) && !st.code.trim().is_empty() {
+                                sl::send_code(&std::mem::take(&mut st.code));
+                            } else if !r.has_focus() && st.code.is_empty() {
+                                r.request_focus();
+                            }
+                        });
+                    }
+                    _ => {
+                        help(ui, "Use the account name you sign in to Steam with, not your profile name. Your password goes straight to Valve's SteamCMD on this PC and isn't saved by Server Smithy.");
+                        if !st.err.is_empty() {
+                            ui.add_space(6.0);
+                            note(ui, WARN, ic::WARNING, &st.err);
+                        }
+                        ui.add_space(8.0);
+                        let mut go = false;
+                        let first = !std::mem::replace(&mut st.ready, true);
+                        row(ui, "Account name", |ui| {
+                            let r = ui.add(input(&mut st.user, ui.available_width() - 20.0).id_salt("steam-user"));
+                            if first && st.user.is_empty() {
+                                r.request_focus();
+                            }
+                        });
+                        row(ui, "Password", |ui| {
+                            let r = ui.add(input(&mut st.pass, ui.available_width() - 20.0).password(!st.show).id_salt("steam-pass"));
+                            go = r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+                            if first && !st.user.is_empty() {
+                                r.request_focus();
+                            }
+                        });
+                        row(ui, "", |ui| toggle(ui, &mut st.show, "Show the password"));
+                        ui.add_space(12.0);
+                        right_row(ui, |ui| {
+                            if silver(ui, "Sign in").clicked() || go {
+                                match sl::start(&self.app, &st.user, st.pass.clone()) {
+                                    Ok(()) => {
+                                        st.err.clear();
+                                        st.pass.clear();
+                                    }
+                                    Err(e) => st.err = e,
+                                }
+                            }
+                            if btn(ui, "Cancel").clicked() {
+                                close = true;
+                            }
+                        });
+                        return close;
+                    }
+                }
+                ui.add_space(14.0);
+                right_row(ui, |ui| {
+                    if stage == Stage::Code && silver(ui, "Continue").clicked() && !st.code.trim().is_empty() {
+                        sl::send_code(&std::mem::take(&mut st.code));
+                    }
+                    if btn(ui, "Cancel").clicked() {
+                        sl::reset();
+                        close = true;
                     }
                 });
             }

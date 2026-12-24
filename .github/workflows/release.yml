@@ -34,6 +34,10 @@ jobs:
       - name: Test
         run: cargo test --release
 
+      - name: Steam sign-in against the real SteamCMD
+        timeout-minutes: 12
+        run: cargo test --release real_steamcmd -- --ignored --nocapture
+
       - name: Build
         run: cargo build --release
 
@@ -43,7 +47,7 @@ jobs:
         timeout-minutes: 6
         env:
           SMITHY_SHOTS: ${{ github.workspace }}\shots
-          SMITHY_SCREENS: home,new,new:valheim,new:minecraft,s:Vikings:gset,s:Vikings:gmods,s:Vikings:gmods:find,s:Vikings:console:join,s:Berk:launch,settings
+          SMITHY_SCREENS: home,new,new:valheim,new:minecraft,s:Vikings:gset,s:Vikings:gmods,s:Vikings:gmods:find,s:Vikings:console:join,s:Berk:launch,settings,settings:steam
           SMITHY_WAIT: 40
         run: |
           python tools/ci/sample_servers.py D:\sample

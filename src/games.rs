@@ -936,28 +936,16 @@ pub fn steam_workshop(app: &App, s: &Server, wapp: i64, ids: &[String], login: b
     Ok(())
 }
 
-/// Open Valve's own SteamCMD window to sign in. Server Smithy never sees the password.
-pub fn steam_sign_in(app: &Arc<App>, user: &str) -> Result<(), String> {
-    let user = user.trim();
-    if user.is_empty() || !user.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-' || c == '.' || c == '@') {
-        return Err("Type your Steam account name (the one you sign in with, not your profile name).".into());
-    }
-    let exe = ensure_steamcmd(app, &|_| {})?;
-    let _l = STEAM.lock().unwrap_or_else(|e| e.into_inner());
-    let mut c = Command::new(&exe);
-    c.current_dir(steam_dir(app)).arg("+login").arg(user).arg("+quit");
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        c.creation_flags(0x10); // its own window
-    }
-    c.status().map_err(|e| e.to_string())?;
+/// SteamCMD does one thing at a time.
+pub fn steam_lock() -> std::sync::MutexGuard<'static, ()> {
+    STEAM.lock().unwrap_or_else(|e| e.into_inner())
+}
+/// Can SteamCMD use this account without asking for anything?
+pub fn steam_check(app: &App, user: &str) -> Result<(), String> {
     let r = steam_run(app, &steam_dir(app).join("check"), user, &[], None)?;
     if r.login_bad {
         return Err("Steam didn't accept the sign-in. Try again, and approve it in the Steam app on your phone if asked.".into());
     }
-    app.settings.lock().unwrap().set("steam_user", user);
-    app.save_settings();
     Ok(())
 }
 

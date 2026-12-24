@@ -683,7 +683,7 @@ impl Gui {
         });
         title_card(ui, "Accounts and keys", |ui| {
             let u = self.app.setting("steam_user").as_str().unwrap_or("").to_string();
-            setting(ui, "Steam", &if u.is_empty() { "Most servers download without an account. A few need one that owns the game. You sign in inside Valve's own window.".to_string() } else { format!("Signed in as {}. The password stays with Valve's SteamCMD.", u) }, "", |ui| {
+            setting(ui, "Steam", &if u.is_empty() { "Most servers download without an account. A few need one that owns the game. You can sign in right here.".to_string() } else { format!("Signed in as {}. Your password isn't saved here.", u) }, "", |ui| {
                 if btn(ui, if u.is_empty() { "Sign in…" } else { "Sign in again…" }).clicked() {
                     let d = dialogs::steam_login(self, None);
                     self.dialogs.push(d);

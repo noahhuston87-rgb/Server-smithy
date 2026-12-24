@@ -889,7 +889,17 @@ impl Gui {
                         self.new.pick(g);
                     }
                 }
-                "settings" => self.page = Page::Settings,
+                "settings" => {
+                    self.page = Page::Settings;
+                    if v.get(1) == Some(&"steam") {
+                        let mut d = dialogs::steam_login(self, None);
+                        if let dialogs::Dialog::Steam(s) = &mut d {
+                            s.user = "some_name".into();
+                            s.pass = "password".into();
+                        }
+                        self.dialogs.push(d);
+                    }
+                }
                 "backups" => self.page = Page::Backups,
                 "diag" => self.page = Page::Diag,
                 "minecraft" => {

@@ -495,7 +495,7 @@ fn api(app: &Arc<App>, req: &Req, remote: bool) -> Option<Resp> {
             if remote {
                 return Some(err(400, "Sign in to Steam on the PC."));
             }
-            res(crate::games::steam_sign_in(app, &b.str_or("user", "")).map(|_| done()))
+            res(crate::steamlogin::start(app, &b.str_or("user", ""), b.str_or("password", "")).map(|_| done()))
         }
         (["servers", "new-upload"], true) => res(new_server_upload(app, req)),
         (["launchers"], false) => ok(crate::launchers::list(app)),
