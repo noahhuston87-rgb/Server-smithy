@@ -388,7 +388,21 @@ fn diagnostics_game(server: &Server) -> Json {
     Json::obj().with("id", server.id.clone()).with("name", server.name()).with("game", server.game_name()).with("mc_version", "").with("status", server.status().as_str()).with("worst", worst).with("checks", Json::Arr(checks)).with("crash", Json::Null).with("errors", Json::Arr(errors))
 }
 
+/// Is the chosen backup folder there, with room left?
+fn backup_folder_check(server: &Server, add: &mut dyn FnMut(&str, String, String)) {
+    if let Some(m) = server.backup_base_missing() {
+        return add("warn", "Backup drive not found".into(), format!("{} can't be reached. Backups are saved on the main drive until it's back.", m.display()));
+    }
+    if server.backup_base.lock().unwrap().0.is_some() {
+        let d = server.backups_dir();
+        if let Some(free) = disk_free_cached(d.parent().unwrap_or(&d)).filter(|f| *f < 10 * 1024) {
+            add("warn", "Backup drive is nearly full".into(), format!("{:.1} GB free", free as f64 / 1024.0));
+        }
+    }
+}
+
 fn backup_check(server: &Server, add: &mut dyn FnMut(&str, String, String)) {
+    backup_folder_check(server, add);
     let bl = crate::backups::list(server);
     let bks = bl.get("backups").and_then(|b| b.as_arr()).cloned().unwrap_or_default();
     match bks.first() {
@@ -477,6 +491,7 @@ pub fn diagnostics(server: &Server) -> Json {
         }
     }
     // Backups
+    backup_folder_check(server, &mut add);
     let bl = crate::backups::list(server);
     let bks = bl.get("backups").and_then(|b| b.as_arr()).cloned().unwrap_or_default();
     match bks.first() {

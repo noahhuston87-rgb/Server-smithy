@@ -272,6 +272,12 @@ impl Gui {
             let t = r.str_or("progress", "");
             super::progress(ui, -1.0, if t.is_empty() { "Working…" } else { &t });
         }
+        let missing = r.str_or("missing", "");
+        if missing.is_empty() {
+            help(ui, &format!("Saved in {}", r.str_or("folder", "")));
+        } else {
+            ui.label(RichText::new(format!("{} can't be reached. New backups are saved on the main drive and move over when it's back.", missing)).color(WARN));
+        }
         if !mc {
             help(ui, "Backups hold everything the game and you added or changed since the install: saves, configs and mods.");
         }
@@ -653,6 +659,20 @@ impl Gui {
             setting(ui, "Quick actions", "Your own buttons above each server's command line.", "", |ui| {
                 if btn(ui, "Edit…").clicked() {
                     self.bus.fetch("quick-text", |g, r| if let Ok(j) = r { g.dialogs.push(Dialog::Quick { text: j.str_or("text", ""), path: j.str_or("path", "") }) });
+                }
+            });
+            let bd = s.str_or("backup_dir", "");
+            let away = !bd.is_empty() && !s.bool_or("backup_dir_ok", true);
+            setting(ui, "Backup folder", if away { "This drive can't be reached. Backups are saved on the main drive until it's back." } else if bd.is_empty() { "Backups are saved in each server's own folder. Pick another drive to keep them safe if this one fails." } else { "Backups of every server go here. Ones you already have move over by themselves." }, &bd, |ui| {
+                if btn(ui, "Change…").clicked() {
+                    self.pick_folder("Where should backups be saved?", |g, p| {
+                        g.act("settings", Json::obj().with("backup_dir", p.to_string_lossy().into_owned()), "Saved");
+                        g.bus.stale("settings");
+                    });
+                }
+                if !bd.is_empty() && ghost(ui, "Use the default").clicked() {
+                    self.act("settings", Json::obj().with("backup_dir", ""), "Saved");
+                    self.bus.stale("settings");
                 }
             });
             setting(ui, "Data folder", "", &self.app.home.to_string_lossy(), |ui| {

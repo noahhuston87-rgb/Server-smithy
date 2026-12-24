@@ -99,6 +99,8 @@ pub struct Server {
     pub store: Mutex<Json>,
     /// Log patterns of a non-Minecraft game: ready, join, leave.
     pats: Mutex<Pats>,
+    /// Where backups go when it isn't this server's own folder, then folders used before that.
+    pub backup_base: Mutex<(Option<PathBuf>, Vec<PathBuf>)>,
 }
 type Pats = [Option<Arc<fancy_regex::Regex>>; 3];
 
@@ -308,6 +310,7 @@ impl Server {
                 typed: false,
             }),
             pats: Mutex::new(Default::default()),
+            backup_base: Mutex::new((None, vec![])),
             store: Mutex::new(store),
         });
         if fresh && s.is_mc() {
@@ -394,8 +397,30 @@ impl Server {
     pub fn modern(&self) -> bool {
         mc_minor(&self.mc_version()) >= 13
     }
+    /// Where new backups are written: the chosen backup folder, or the server's own
+    /// folder when none is chosen or its drive isn't there.
     pub fn backups_dir(&self) -> PathBuf {
-        self.root.join("backups")
+        match &self.backup_base.lock().unwrap().0 {
+            Some(b) if b.is_dir() => b.join(&self.id),
+            _ => self.root.join("backups"),
+        }
+    }
+    /// Every folder that may hold backups of this server, the current one first.
+    pub fn backup_places(&self) -> Vec<PathBuf> {
+        let mut v = vec![self.backups_dir(), self.root.join("backups")];
+        let b = self.backup_base.lock().unwrap();
+        v.extend(b.0.iter().chain(b.1.iter()).map(|x| x.join(&self.id)));
+        let mut out: Vec<PathBuf> = vec![];
+        for p in v {
+            if !out.contains(&p) {
+                out.push(p);
+            }
+        }
+        out
+    }
+    /// The chosen backup folder, when it can't be reached right now.
+    pub fn backup_base_missing(&self) -> Option<PathBuf> {
+        self.backup_base.lock().unwrap().0.clone().filter(|b| !b.is_dir())
     }
 
     /// Fill in jar / version / loader from the folder contents.

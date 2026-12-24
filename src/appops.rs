@@ -271,12 +271,15 @@ pub fn delete_server(app: &Arc<App>, id: &str, keep_backups: bool) -> Result<Str
     if s.is_running() || s.status() == crate::server::Status::Installing {
         return Err("Stop the server first, then delete it.".into());
     }
+    if s.rt.lock().unwrap().backup_running {
+        return Err("A backup is being made or moved. Try again when it's done.".into());
+    }
     s.rt.lock().unwrap().sleeping = false;
     let name = s.name();
     let stamp = util::now_secs();
     let safe: String = name.chars().map(|c| if r#"\/:*?"<>|"#.contains(c) { '_' } else { c }).collect();
     let mut notes = vec![];
-    let bd = s.backups_dir();
+    let bd = s.root.join("backups");
     if keep_backups && bd.is_dir() && std::fs::read_dir(&bd).map(|mut r| r.next().is_some()).unwrap_or(false) {
         let dest_dir = app.home.join("kept backups");
         let _ = std::fs::create_dir_all(&dest_dir);
@@ -298,6 +301,19 @@ pub fn delete_server(app: &Arc<App>, id: &str, keep_backups: bool) -> Result<Str
             let dest = dest_dir.join(format!("{} {}", safe, stamp));
             std::fs::rename(&s.root, &dest).map_err(|e| format!("Couldn't delete it: {} (is a file in it open in another program?)", e))?;
             notes.insert(0, format!("\"{}\" was moved to {}. Delete that folder yourself when you're sure.", name, dest.display()));
+        }
+    }
+    // Backups in the chosen folder: set aside under another name, so a new server
+    // called the same doesn't pick them up, or deleted along with the server.
+    for d in s.backup_places().into_iter().filter(|d| *d != bd && d.is_dir()) {
+        if std::fs::read_dir(&d).map(|mut r| r.next().is_none()).unwrap_or(false) {
+            let _ = std::fs::remove_dir(&d);
+        } else if keep_backups {
+            let dest = d.with_file_name(format!("{} (deleted server {})", safe, stamp));
+            let at = if std::fs::rename(&d, &dest).is_ok() { dest } else { d };
+            notes.push(format!("Its backups were kept in {}.", at.display()));
+        } else if recycle(&d).is_err() {
+            notes.push(format!("Its backups are still in {}.", d.display()));
         }
     }
     app.servers.lock().unwrap().retain(|x| x.id != s.id);

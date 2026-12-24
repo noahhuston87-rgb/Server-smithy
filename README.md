@@ -40,7 +40,7 @@ official site, sets it up, picks free ports and starts it.
 | **Mods** | Search and add mods inside the app (Modrinth, Thunderstore, uMod, ficsit.app, the Vintage Story mod database, ContentDB and the Steam Workshop), update them together, and undo a change that broke something. Or drop files in, switch them on and off, set the load order. |
 | **Config Files** | Every settings file of the server, as a form or as text, with search across all of them. |
 | **Restarts** | Start again after a crash, scheduled restarts with warnings to players. |
-| **Backups** | By hand or automatic, always one before game updates and mod changes, restore, "keep forever", automatic clean-up. |
+| **Backups** | By hand or automatic, always one before game updates and mod changes, restore, "keep forever", automatic clean-up. Save them on another drive if you like (Settings → Backup folder). |
 | **Diagnostics** | Health checks for every server, plus *Ask Claude* to help read a crash. |
 | **Join** | The addresses to give friends, a "Can friends join?" check, ports opened on your router, a Windows Firewall button, and an overlay for your game. |
 | **Minecraft extras** | Java downloads, mod loaders, Modrinth and CurseForge modpacks, game rules, player and character editor, sleep mode, launchers. |

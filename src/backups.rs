@@ -43,12 +43,14 @@ fn extra_files(dir: &Path) -> Vec<String> {
 }
 
 pub fn list(server: &Server) -> Json {
-    let bd = server.backups_dir();
     let mut v: Vec<Json> = vec![];
-    if let Ok(rd) = std::fs::read_dir(&bd) {
+    let mut seen = std::collections::HashSet::new();
+    for bd in server.backup_places() {
+        let Ok(rd) = std::fs::read_dir(&bd) else { continue };
         for e in rd.flatten() {
             let n = e.file_name().to_string_lossy().into_owned();
-            if !n.to_lowercase().ends_with(".zip") {
+            // ".name.zip.partial" ends differently; a file being moved shows up once
+            if !n.to_lowercase().ends_with(".zip") || !seen.insert(n.clone()) {
                 continue;
             }
             let p = e.path();
@@ -74,6 +76,8 @@ pub fn list(server: &Server) -> Json {
         .with("running", rt.backup_running)
         .with("progress", rt.backup_progress.clone())
         .with("last_auto", rt.last_auto_backup)
+        .with("folder", server.backups_dir().to_string_lossy().into_owned())
+        .with("missing", server.backup_base_missing().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default())
 }
 
 fn keep_path(p: &Path) -> PathBuf {
@@ -95,11 +99,107 @@ fn safe_backup(server: &Server, file: &str) -> Result<PathBuf, String> {
     if file.contains('/') || file.contains('\\') || file.contains("..") || !file.ends_with(".zip") {
         return Err("bad backup name".into());
     }
-    let p = server.backups_dir().join(file);
-    if !p.exists() {
-        return Err("backup not found".into());
+    server.backup_places().into_iter().map(|d| d.join(file)).find(|p| p.is_file()).ok_or_else(|| "backup not found".into())
+}
+
+/// Byte-for-byte copy that is read back and compared, keeping the date (clean-up goes by it).
+fn copy_checked(from: &Path, to: &Path) -> Result<(), String> {
+    use std::io::Read;
+    let e = |e: std::io::Error| e.to_string();
+    let tmp = to.with_file_name(format!(".{}.partial", to.file_name().unwrap_or_default().to_string_lossy()));
+    let r = (|| -> Result<(), String> {
+        std::fs::copy(from, &tmp).map_err(e)?;
+        let f = std::fs::OpenOptions::new().write(true).open(&tmp).map_err(e)?;
+        f.set_modified(from.metadata().and_then(|m| m.modified()).map_err(e)?).map_err(e)?;
+        f.sync_all().map_err(e)?;
+        drop(f);
+        let (mut a, mut b) = (std::fs::File::open(from).map_err(e)?, std::fs::File::open(&tmp).map_err(e)?);
+        let mut left = a.metadata().map_err(e)?.len();
+        if left != b.metadata().map_err(e)?.len() {
+            return Err("the copy has a different size".into());
+        }
+        let (mut x, mut y) = (vec![0u8; 1 << 20], vec![0u8; 1 << 20]);
+        while left > 0 {
+            let n = left.min(1 << 20) as usize;
+            a.read_exact(&mut x[..n]).map_err(e)?;
+            b.read_exact(&mut y[..n]).map_err(e)?;
+            if x[..n] != y[..n] {
+                return Err("the copy came out different".into());
+            }
+            left -= n as u64;
+        }
+        std::fs::rename(&tmp, to).map_err(e)
+    })();
+    if r.is_err() {
+        let _ = std::fs::remove_file(&tmp);
     }
-    Ok(p)
+    r
+}
+
+const MOVING: &str = "Moving backups";
+
+/// Move backups lying in any other place to where they belong now. The original only
+/// goes once its copy has been checked. Does nothing while the chosen drive is missing.
+pub fn gather(server: &Server) {
+    if server.backup_base_missing().is_some() {
+        return;
+    }
+    let to = server.backups_dir();
+    let mut files: Vec<PathBuf> = vec![];
+    for d in server.backup_places().into_iter().filter(|d| *d != to) {
+        if let Ok(rd) = std::fs::read_dir(&d) {
+            files.extend(rd.flatten().map(|e| e.path()).filter(|p| p.extension().map(|x| x.eq_ignore_ascii_case("zip")).unwrap_or(false)));
+        }
+    }
+    files.sort();
+    let (n, mut moved) = (files.len(), 0);
+    for (i, f) in files.iter().enumerate() {
+        loop {
+            // The folder was changed again meanwhile, or the drive went away
+            if server.backups_dir() != to {
+                return;
+            }
+            let mut rt = server.rt.lock().unwrap();
+            if !rt.backup_running {
+                rt.backup_running = true;
+                rt.backup_progress = format!("{}: {} of {}", MOVING, i + 1, n);
+                break;
+            }
+            drop(rt);
+            std::thread::sleep(Duration::from_millis(500));
+        }
+        let r = (|| -> Result<bool, String> {
+            let dest = to.join(f.file_name().unwrap_or_default());
+            if !f.is_file() || dest.exists() {
+                return Ok(false);
+            }
+            std::fs::create_dir_all(&to).map_err(|e| e.to_string())?;
+            copy_checked(f, &dest)?;
+            if keep_path(f).exists() {
+                std::fs::write(keep_path(&dest), b"keep forever").map_err(|e| e.to_string())?;
+            }
+            std::fs::remove_file(f).map_err(|e| e.to_string())?;
+            let _ = std::fs::remove_file(keep_path(f));
+            Ok(true)
+        })();
+        {
+            let mut rt = server.rt.lock().unwrap();
+            rt.backup_running = false;
+            rt.backup_progress.clear();
+        }
+        match r {
+            Ok(m) => moved += m as usize,
+            Err(e) => {
+                server.note(&format!("Couldn't move {} to {} ({}). It stays where it was.", f.display(), to.display(), e));
+                break;
+            }
+        }
+        // Let a waiting backup go first
+        std::thread::sleep(Duration::from_millis(150));
+    }
+    if moved > 0 {
+        server.note(&format!("Moved {} backup{} to {}", moved, if moved == 1 { "" } else { "s" }, to.display()));
+    }
 }
 
 pub fn delete(server: &Server, file: &str) -> Result<(), String> {
@@ -129,13 +229,23 @@ pub fn before_update(s: &Arc<Server>) {
 
 /// Make a backup now (blocking). kind: "manual" | "auto" | "pre-restore"
 pub fn create(server: &Arc<Server>, kind: &str, extras: bool) -> Result<String, String> {
-    {
+    loop {
         let mut rt = server.rt.lock().unwrap();
         if rt.backup_running {
+            // Old backups are only being moved: wait for the current file
+            if rt.backup_progress.starts_with(MOVING) {
+                drop(rt);
+                std::thread::sleep(Duration::from_millis(40));
+                continue;
+            }
             return Err("A backup is already running".into());
         }
         rt.backup_running = true;
         rt.backup_progress = "Saving...".into();
+        break;
+    }
+    if let Some(m) = server.backup_base_missing() {
+        server.note(&format!("The backup folder {} can't be reached, so this backup is saved on the main drive. It moves over when the drive is back.", m.display()));
     }
     let r = create_inner(server, kind, extras);
     {
@@ -415,7 +525,7 @@ pub fn cleanup(server: &Server) {
                 let _ = writeln!(f, "[{}] deleted {}", util::pretty_time(util::now_secs()), r);
             }
         }
-        server.note(&format!("Cleaned up {} old backups (see backups/backup-cleanup.log).", removed.len()));
+        server.note(&format!("Cleaned up {} old backups (see backup-cleanup.log in the backups folder).", removed.len()));
     }
 }
 
@@ -425,7 +535,15 @@ pub fn scheduler(app: Arc<App>) {
         for s in app.list() {
             cleanup(&s);
         }
+        let mut tick = 0u32;
         loop {
+            // Backups made while the chosen drive was away follow once it's back
+            if tick % 15 == 0 {
+                for s in app.list() {
+                    std::thread::spawn(move || gather(&s));
+                }
+            }
+            tick = tick.wrapping_add(1);
             std::thread::sleep(Duration::from_secs(20));
             if app.quit.load(std::sync::atomic::Ordering::Relaxed) {
                 return;
@@ -475,4 +593,89 @@ pub fn scheduler(app: Arc<App>) {
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn files(d: &Path) -> Vec<String> {
+        let mut v: Vec<String> = std::fs::read_dir(d).map(|r| r.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect()).unwrap_or_default();
+        v.sort();
+        v
+    }
+    fn wait(s: &Server, d: &Path, n: usize) {
+        for _ in 0..100 {
+            if files(d).iter().filter(|f| f.ends_with(".zip")).count() == n && !s.rt.lock().unwrap().backup_running {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        panic!("{} has {:?}", d.display(), files(d));
+    }
+
+    #[test]
+    fn backup_folder() {
+        let t = std::env::temp_dir().join(format!("smithy-bk-{}", util::token().get(..8).unwrap()));
+        let (a, b) = (t.join("drive a"), t.join("drive b"));
+        std::fs::create_dir_all(&a).unwrap();
+        std::fs::create_dir_all(&b).unwrap();
+        let app = App::load(t.join("home"));
+        let s = crate::newsrv::create(&app, &Json::obj().with("name", "u")).unwrap();
+        let lvl = s.dir().join("world").join("level.dat");
+        std::fs::create_dir_all(lvl.parent().unwrap()).unwrap();
+        std::fs::write(&lvl, b"one").unwrap();
+        let local = s.root.join("backups");
+
+        // An old, kept backup moves over with its date and its pin
+        let old = create(&s, "manual", true).unwrap();
+        set_keep(&s, &old, true).unwrap();
+        let day = std::time::SystemTime::now() - Duration::from_secs(5 * 86400);
+        std::fs::OpenOptions::new().write(true).open(local.join(&old)).unwrap().set_modified(day).unwrap();
+        let before = util::mtime_secs(&local.join(&old));
+        assert!(app.set_backup_dir(&t.join("nope").to_string_lossy()).is_err());
+        assert!(app.set_backup_dir(&t.join("home").to_string_lossy()).is_err());
+        app.set_backup_dir(&a.to_string_lossy()).unwrap();
+        let ad = a.join("Server Smithy Backups").join(&s.id);
+        wait(&s, &ad, 1);
+        assert_eq!(files(&local), Vec::<String>::new());
+        assert_eq!(util::mtime_secs(&ad.join(&old)), before);
+        assert!(list(&s).get("backups").unwrap().as_arr().unwrap()[0].bool_or("keep", false));
+
+        // New ones go there and restore from there
+        std::fs::write(&lvl, b"two").unwrap();
+        restore(&s, &old, false).unwrap();
+        assert_eq!(std::fs::read(&lvl).unwrap(), b"one");
+        assert!(files(&ad).iter().any(|f| f.contains("pre-restore")));
+
+        // Drive gone: the backup lands on the main drive, and follows later
+        let away = t.join("unplugged");
+        std::fs::rename(&a, &away).unwrap();
+        let f = create(&s, "auto", true).unwrap();
+        assert!(local.join(&f).is_file() && !a.exists());
+        assert!(!list(&s).str_or("missing", "").is_empty());
+        gather(&s);
+        assert!(local.join(&f).is_file());
+        std::fs::rename(&away, &a).unwrap();
+        gather(&s);
+        assert!(ad.join(&f).is_file() && !local.join(&f).exists());
+
+        // Another folder, a restart, then back to the default
+        app.set_backup_dir(&b.to_string_lossy()).unwrap();
+        let bd = b.join("Server Smithy Backups").join(&s.id);
+        wait(&s, &bd, 3);
+        let again = App::load(t.join("home"));
+        assert_eq!(again.get(&s.id).unwrap().backups_dir(), bd);
+        app.set_backup_dir("").unwrap();
+        wait(&s, &local, 3);
+
+        // Deleting the server but keeping its backups
+        app.set_backup_dir(&a.to_string_lossy()).unwrap();
+        wait(&s, &ad, 3);
+        let note = crate::appops::delete_server(&app, &s.id, true).unwrap();
+        assert!(note.contains("kept"), "{}", note);
+        assert!(!ad.exists());
+        assert_eq!(files(&a.join("Server Smithy Backups")).len(), 1);
+        let _ = std::fs::remove_dir_all(&t);
+    }
 }

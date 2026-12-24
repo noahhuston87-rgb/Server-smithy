@@ -370,6 +370,8 @@ fn api(app: &Arc<App>, req: &Req, remote: bool) -> Option<Resp> {
                     }
                 }
             }
+            let bd = s.str_or("backup_dir", "");
+            s.set("backup_dir_ok", bd.is_empty() || std::path::Path::new(&bd).is_dir());
             s.set("start_with_windows", crate::sys::start_with_windows());
             s.set("app_dir", std::env::current_exe().ok().and_then(|e| e.parent().map(|p| p.to_string_lossy().into_owned())).unwrap_or_default());
             ok(s.with("lan_ips", Json::Arr(lan_ips().into_iter().map(Json::from).collect())))
@@ -377,6 +379,9 @@ fn api(app: &Arc<App>, req: &Req, remote: bool) -> Option<Resp> {
         (["settings"], true) => {
             if remote {
                 return Some(err(400, "App settings can only be changed on the PC."));
+            }
+            if let Some(d) = b.get("backup_dir").and_then(|v| v.as_str()) {
+                return Some(res(app.set_backup_dir(d).map(|m| done().with("note", m))));
             }
             {
                 let mut s = app.settings.lock().unwrap();

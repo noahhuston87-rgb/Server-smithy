@@ -40,6 +40,8 @@ pub fn default_settings() -> Json {
         .with("curseforge_api_key", "")
         .with("main_launcher", "")
         .with("launcher_paths", Json::obj())
+        .with("backup_dir", "")
+        .with("backup_dirs_old", Json::Arr(vec![]))
         .with("overlay", Json::obj().with("enabled", false).with("mode", "auto").with("locked", false).with("opacity", 0.82).with("players", true).with("chat", true).with("chat_lines", 5).with("show_stopped", false))
 }
 
@@ -113,8 +115,58 @@ impl App {
         self.settings.lock().unwrap().get(k).cloned().unwrap_or(Json::Null)
     }
 
+    fn backup_base(&self) -> (Option<PathBuf>, Vec<PathBuf>) {
+        let st = self.settings.lock().unwrap();
+        let cur = st.str_or("backup_dir", "");
+        let old = st.get("backup_dirs_old").and_then(|x| x.as_arr()).map(|a| a.iter().filter_map(|x| x.as_str()).map(PathBuf::from).collect()).unwrap_or_default();
+        (Some(cur).filter(|c| !c.is_empty()).map(PathBuf::from), old)
+    }
+
+    /// Save backups in a folder named "Server Smithy Backups" inside `pick`
+    /// (empty: back in each server's own folder). Existing backups follow by themselves.
+    pub fn set_backup_dir(&self, pick: &str) -> Result<String, String> {
+        const NAME: &str = "Server Smithy Backups";
+        let new = if pick.trim().is_empty() {
+            String::new()
+        } else {
+            let p = PathBuf::from(pick.trim());
+            if !p.is_absolute() || !p.is_dir() {
+                return Err("That folder can't be opened. Is the drive connected?".into());
+            }
+            if p.starts_with(&self.home) {
+                return Err("Pick a folder outside Server Smithy's own data folder.".into());
+            }
+            let p = if p.file_name().map(|n| n == NAME).unwrap_or(false) { p } else { p.join(NAME) };
+            std::fs::create_dir_all(&p).map_err(|e| format!("Can't make a folder there: {}", e))?;
+            let probe = p.join(".smithy-test");
+            std::fs::write(&probe, b"ok").map_err(|e| format!("Can't save files there: {}", e))?;
+            let _ = std::fs::remove_file(&probe);
+            p.to_string_lossy().into_owned()
+        };
+        {
+            let mut st = self.settings.lock().unwrap();
+            let cur = st.str_or("backup_dir", "");
+            let mut old: Vec<String> = st.get("backup_dirs_old").and_then(|x| x.as_arr()).map(|a| a.iter().filter_map(|x| x.as_str().map(|s| s.to_string())).collect()).unwrap_or_default();
+            if !cur.is_empty() {
+                old.push(cur);
+            }
+            old.retain(|o| *o != new);
+            old.dedup();
+            st.set("backup_dir", new.as_str());
+            st.set("backup_dirs_old", Json::Arr(old.into_iter().map(Json::from).collect()));
+        }
+        self.save_settings();
+        let base = self.backup_base();
+        for s in self.list() {
+            *s.backup_base.lock().unwrap() = base.clone();
+            std::thread::spawn(move || crate::backups::gather(&s));
+        }
+        Ok(if new.is_empty() { "Backups go in each server's own folder again.".into() } else { format!("Backups now go to {}", new) })
+    }
+
     /// Pick up server folders under servers/ (including ones made by the Java version).
     pub fn rescan(&self) {
+        let base = self.backup_base();
         let dir = self.home.join("servers");
         let mut found: Vec<PathBuf> = Vec::new();
         if let Ok(rd) = std::fs::read_dir(&dir) {
@@ -130,7 +182,9 @@ impl App {
         for p in found {
             let id = p.file_name().unwrap().to_string_lossy().into_owned();
             if !list.iter().any(|s| s.id == id) {
-                list.push(Server::open(id, p));
+                let s = Server::open(id, p);
+                *s.backup_base.lock().unwrap() = base.clone();
+                list.push(s);
             }
         }
         list.retain(|s| s.root.exists() || s.is_running());
