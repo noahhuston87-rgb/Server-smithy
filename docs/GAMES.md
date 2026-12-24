@@ -46,7 +46,7 @@ No test had a player join. 147 games are "yes" today.
 | 32 | Sons Of The Forest | Survival |  |  | yes |
 | 33 | The Forest | Survival |  |  | yes |
 | 34 | Arma Reforger | Shooter | yes |  | yes |
-| 35 | BeamMP | Racing & driving | yes |  | yes |
+| 35 | BeamMP | Racing & driving | yes |  | needs your key |
 | 36 | Assetto Corsa | Racing & driving | yes | yes |  |
 | 37 | Euro Truck Simulator 2 | Racing & driving |  |  |  |
 | 38 | Counter-Strike 1.6 | Shooter | yes |  | yes |
@@ -144,7 +144,7 @@ No test had a player join. 147 games are "yes" today.
 | 130 | Stormworks | Simulation |  | yes |  |
 | 131 | Sapiens | Simulation | yes |  | yes |
 | 132 | Motor Town: Behind The Wheel | Racing & driving |  | yes |  |
-| 133 | Wreckfest | Racing & driving | yes |  |  |
+| 133 | Wreckfest | Racing & driving | yes |  | yes |
 | 134 | Wreckfest 2 | Racing & driving |  |  | yes |
 | 135 | Assetto Corsa Competizione | Racing & driving |  | yes |  |
 | 136 | MX Bikes | Racing & driving | yes |  |  |

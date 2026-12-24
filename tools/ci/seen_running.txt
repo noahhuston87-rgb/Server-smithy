@@ -27,7 +27,6 @@ core-keeper
 sons-of-the-forest
 the-forest
 arma-reforger
-beammp
 counter-strike16
 theisle-evrima
 soulmask
@@ -101,6 +100,7 @@ astro-colony
 cubic-odyssey
 space-engineers-torch
 sapiens
+wreckfest
 wreckfest2
 kissmp
 turbo-sliders-unlimited
@@ -120,6 +120,7 @@ natural-selection-2
 chivalry-medieval-warfare
 contagion
 alien-swarm-reactive-drop
+fistful-of-frags
 pirates-vikings-knights2
 zombie-panic-source
 dystopia
@@ -144,4 +145,3 @@ ut2004
 ut99
 xonotic
 teeworlds
-fistful-of-frags

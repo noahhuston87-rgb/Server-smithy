@@ -1,15 +1,12 @@
-teeworlds
-ut2004
+# One job per line: a game id, or "minecraft:loader". Settings, mods and a line to look for
+# can follow: id;Setting=value;file=folder number:Name:text;ws=Workshop ids;want=console text
+# In a mod's text ` stands for " and ~ for ;
+# "hub:game:words" tries the mod browser, "friends" the join check.
+minecraft:paper
+garrys-mod
+valheim
+terraria
 tes3mp
-dysterra
-rimworld-together
-tshock
-tmodloader14
-mindustry
-vintage-story-new
-xonotic
-luanti
-beammp
-open-mp
-necesse
-windrose
+mount-and-blade-warband
+hub:valheim:Jotunn
+friends
