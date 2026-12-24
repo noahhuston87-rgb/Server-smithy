@@ -36,7 +36,7 @@ jobs:
 
       - name: Steam sign-in against the real SteamCMD
         timeout-minutes: 12
-        run: cargo test --release real_steamcmd -- --ignored --nocapture
+        run: cargo test --release real_ -- --ignored --nocapture --test-threads 1
 
       - name: Build
         run: cargo build --release

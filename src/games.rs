@@ -854,6 +854,11 @@ fn about(secs: f64) -> String {
     }
 }
 
+/// Signed in by QR code: that sign-in lives in DepotDownloader, not in SteamCMD.
+fn by_qr(app: &App) -> bool {
+    app.setting("steam_via").as_str() == Some("qr")
+}
+
 fn steam_user(app: &App) -> String {
     app.setting("steam_user").as_str().unwrap_or("").trim().to_string()
 }
@@ -886,7 +891,14 @@ fn steam_app(app: &App, s: &Server, id: &str, dir: &Path, branch: &str) -> Resul
     let mut last = SteamResult::default();
     for w in &who {
         for attempt in 0..3 {
-            let r = steam_run(app, dir, w, &jobs, Some((s, num)))?;
+            let r = if w != "anonymous" && by_qr(app) {
+                s.set_progress("Asking Steam for the files…", -1.0);
+                let b = beta.trim().trim_start_matches("-beta ").to_string();
+                let g = crate::depotdl::download(app, Some(s), w, id, None, &b, dir)?;
+                SteamResult { ok: g.ok, no_sub: g.no_sub, login_bad: g.login_bad, err: g.err }
+            } else {
+                steam_run(app, dir, w, &jobs, Some((s, num)))?
+            };
             if r.ok {
                 if w != "anonymous" {
                     s.profile.lock().unwrap().set("steam_login", true);
@@ -920,6 +932,20 @@ pub fn steam_workshop(app: &App, s: &Server, wapp: i64, ids: &[String], login: b
     let user = steam_user(app);
     if login && user.is_empty() {
         return Err(NEED_LOGIN.into());
+    }
+    if login && by_qr(app) {
+        for (n, i) in ids.iter().enumerate() {
+            s.set_progress(&format!("Workshop item {} of {}", n + 1, ids.len()), n as f32 / ids.len() as f32);
+            let to = dir.join("steamapps").join("workshop").join("content").join(wapp.to_string()).join(i);
+            let g = crate::depotdl::download(app, Some(s), &user, &wapp.to_string(), Some(i), "", &to)?;
+            if g.login_bad {
+                return Err(NEED_LOGIN.into());
+            }
+            if !g.ok {
+                return Err(format!("Workshop download failed. {}", g.err));
+            }
+        }
+        return Ok(());
     }
     let who = if login { user } else { "anonymous".into() };
     for (n, part) in ids.chunks(20).enumerate() {
@@ -1374,7 +1400,7 @@ pub fn byo_note(g: &Json) -> Option<String> {
 }
 
 // ---------------------------------------------------------------- what changed since install
-const SKIP: &[&str] = &["steamapps", "workshop", "logs", "log", "crashes", "crashreportclient", "shadercache", "cache", "dumps"];
+const SKIP: &[&str] = &["steamapps", ".depotdownloader", "workshop", "logs", "log", "crashes", "crashreportclient", "shadercache", "cache", "dumps"];
 
 pub fn walk(base: &Path, dir: &Path, out: &mut Vec<(String, u64, i64)>) {
     let Ok(rd) = std::fs::read_dir(dir) else { return };

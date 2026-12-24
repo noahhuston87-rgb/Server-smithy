@@ -28,6 +28,7 @@ mod router;
 mod selftest;
 mod server;
 mod sleep;
+mod depotdl;
 mod steamlogin;
 mod sys;
 mod util;

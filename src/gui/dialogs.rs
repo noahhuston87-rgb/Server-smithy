@@ -70,6 +70,7 @@ impl Dialog {
             Dialog::Text { .. } => 940.0,
             Dialog::Ask(_) | Dialog::Quick { .. } => 760.0,
             Dialog::Closing | Dialog::About => 420.0,
+            Dialog::Steam(_) => 720.0,
             _ => 540.0,
         }
     }
@@ -112,6 +113,7 @@ pub struct Steam {
 }
 pub fn steam_login(g: &Gui, then_install: Option<String>) -> Dialog {
     crate::steamlogin::reset();
+    crate::depotdl::start_qr(&g.app);
     let mut user = g.app.setting("steam_user").as_str().unwrap_or("").to_string();
     if user.is_empty() {
         user = crate::steamlogin::account_on_this_pc();
@@ -304,6 +306,8 @@ impl Gui {
             Dialog::Steam(st) => {
                 use crate::steamlogin::{self as sl, Stage};
                 title(ui, "Sign in to Steam");
+                use crate::depotdl as dd;
+                let q = dd::qr();
                 let (mut stage, msg) = sl::status();
                 if stage == Stage::Failed {
                     st.err = msg.clone();
@@ -311,14 +315,16 @@ impl Gui {
                     st.code.clear();
                     st.ready = false;
                     sl::reset();
+                    dd::start_qr(&self.app);
                     stage = Stage::Idle;
                 }
                 if stage != Stage::Idle {
                     ui.ctx().request_repaint_after(std::time::Duration::from_millis(250));
                 }
                 match stage {
-                    Stage::Done => {
+                    _ if stage == Stage::Done || q.done => {
                         sl::reset();
+                        dd::cancel();
                         self.bus.stale("settings");
                         self.toast("Signed in to Steam");
                         if let Some(id) = st.then_install.take() {
@@ -356,40 +362,98 @@ impl Gui {
                         });
                     }
                     _ => {
-                        help(ui, "Use the account name you sign in to Steam with, not your profile name. Your password goes straight to Valve's SteamCMD on this PC and isn't saved by Server Smithy.");
-                        if !st.err.is_empty() {
-                            ui.add_space(6.0);
-                            note(ui, WARN, ic::WARNING, &st.err);
-                        }
+                        ui.ctx().request_repaint_after(std::time::Duration::from_millis(300));
                         ui.add_space(8.0);
-                        let mut go = false;
                         let first = !std::mem::replace(&mut st.ready, true);
-                        row(ui, "Account name", |ui| {
-                            let r = ui.add(input(&mut st.user, ui.available_width() - 20.0).id_salt("steam-user"));
-                            if first && st.user.is_empty() {
-                                r.request_focus();
-                            }
-                        });
-                        row(ui, "Password", |ui| {
-                            let r = ui.add(input(&mut st.pass, ui.available_width() - 20.0).password(!st.show).id_salt("steam-pass"));
-                            go = r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
-                            if first && !st.user.is_empty() {
-                                r.request_focus();
-                            }
-                        });
-                        row(ui, "", |ui| toggle(ui, &mut st.show, "Show the password"));
-                        ui.add_space(12.0);
-                        right_row(ui, |ui| {
-                            if silver(ui, "Sign in").clicked() || go {
-                                match sl::start(&self.app, &st.user, st.pass.clone()) {
-                                    Ok(()) => {
-                                        st.err.clear();
-                                        st.pass.clear();
-                                    }
-                                    Err(e) => st.err = e,
+                        let mut go = false;
+                        let side = 216.0;
+                        ui.horizontal_top(|ui| {
+                            ui.vertical(|ui| {
+                                ui.set_width(ui.available_width() - side - 28.0);
+                                ui.label(b("Sign in with your password"));
+                                ui.add_space(6.0);
+                                ui.label(small("Account name (not your profile name)"));
+                                let r = ui.add(input(&mut st.user, ui.available_width() - 20.0).id_salt("steam-user"));
+                                if first && st.user.is_empty() {
+                                    r.request_focus();
                                 }
+                                ui.add_space(4.0);
+                                ui.label(small("Password"));
+                                let r = ui.add(input(&mut st.pass, ui.available_width() - 20.0).password(!st.show).id_salt("steam-pass"));
+                                go = r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+                                if first && !st.user.is_empty() {
+                                    r.request_focus();
+                                }
+                                ui.add_space(4.0);
+                                toggle(ui, &mut st.show, "Show the password");
+                                if !st.err.is_empty() {
+                                    ui.add_space(6.0);
+                                    note(ui, WARN, ic::WARNING, &st.err);
+                                }
+                                ui.add_space(8.0);
+                                if silver(ui, "Sign in").clicked() {
+                                    go = true;
+                                }
+                            });
+                            ui.add_space(12.0);
+                            ui.vertical(|ui| {
+                                ui.set_width(side);
+                                ui.label(b("Or scan this QR code"));
+                                ui.add_space(6.0);
+                                if q.grid.is_empty() {
+                                    ui.allocate_ui(vec2(side, side), |ui| {
+                                        ui.set_min_height(side);
+                                        if q.failed {
+                                            ui.add(Label::new(dim(q.msg.as_str())).wrap());
+                                            ui.add_space(6.0);
+                                            if btn(ui, "Try again").clicked() {
+                                                dd::start_qr(&self.app);
+                                            }
+                                        } else {
+                                            ui.horizontal(|ui| {
+                                                ui.add(Spinner::new().color(DIM));
+                                                ui.label(dim(q.msg.as_str()));
+                                            });
+                                        }
+                                    });
+                                } else {
+                                    let (r, resp) = ui.allocate_exact_size(vec2(side, side), Sense::hover());
+                                    resp.widget_info(|| WidgetInfo::labeled(Role::Image, true, "QR code to sign in to Steam"));
+                                    let p = ui.painter();
+                                    p.rect_filled(r, 6, Color32::WHITE);
+                                    // Whole pixels, so every square is the same size and sharp
+                                    let px = ui.ctx().pixels_per_point();
+                                    let n = q.grid.len() as f32;
+                                    let c = ((side - 8.0) * px / n).floor() / px;
+                                    let o = r.center() - vec2(c * n / 2.0, c * n / 2.0);
+                                    let o = pos2((o.x * px).round() / px, (o.y * px).round() / px);
+                                    for (y, l) in q.grid.iter().enumerate() {
+                                        for (x, dark) in l.iter().enumerate() {
+                                            if *dark {
+                                                p.rect_filled(Rect::from_min_size(o + vec2(x as f32 * c, y as f32 * c), vec2(c, c)), 0, Color32::BLACK);
+                                            }
+                                        }
+                                    }
+                                }
+                                ui.add_space(4.0);
+                                help(ui, "On your phone: Steam app → Steam Guard → scan, then approve.");
+                            });
+                        });
+                        ui.add_space(8.0);
+                        help(ui, "Your password goes straight to Valve's SteamCMD and isn't saved. With the QR code, the open-source DepotDownloader keeps you signed in on this PC.");
+                        if go {
+                            match sl::start(&self.app, &st.user, st.pass.clone()) {
+                                Ok(()) => {
+                                    dd::cancel();
+                                    st.err.clear();
+                                    st.pass.clear();
+                                }
+                                Err(e) => st.err = e,
                             }
+                        }
+                        right_row(ui, |ui| {
                             if btn(ui, "Cancel").clicked() {
+                                dd::cancel();
                                 close = true;
                             }
                         });

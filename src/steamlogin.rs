@@ -99,7 +99,11 @@ pub fn start(app: &Arc<App>, user: &str, pass: String) -> Result<(), String> {
         })();
         match r {
             Ok(()) if current(run) => {
-                app.settings.lock().unwrap().set("steam_user", user.as_str());
+                {
+                    let mut st = app.settings.lock().unwrap();
+                    st.set("steam_user", user.as_str());
+                    st.set("steam_via", "");
+                }
                 app.save_settings();
                 set(run, Stage::Done, "");
             }

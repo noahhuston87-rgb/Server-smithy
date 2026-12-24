@@ -689,7 +689,11 @@ impl Gui {
                     self.dialogs.push(d);
                 }
                 if !u.is_empty() && ghost(ui, "Forget").clicked() {
-                    self.app.settings.lock().unwrap().set("steam_user", "");
+                    {
+                        let mut st = self.app.settings.lock().unwrap();
+                        st.set("steam_user", "");
+                        st.set("steam_via", "");
+                    }
                     self.app.save_settings();
                     self.toast("Server Smithy uses anonymous downloads again");
                 }
