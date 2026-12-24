@@ -19,7 +19,7 @@ fn version_in(s: &str) -> Option<String> {
     let b = s.as_bytes();
     let mut i = 0;
     while i + 3 <= b.len() {
-        if b[i] == b'1' && b[i + 1] == b'.' && b[i + 2].is_ascii_digit() && (i == 0 || !b[i - 1].is_ascii_digit()) {
+        if b[i] == b'1' && b[i + 1] == b'.' && b[i + 2].is_ascii_digit() && (i == 0 || !b[i - 1].is_ascii_digit() && !(b[i - 1] == b'.' && i > 1 && b[i - 2].is_ascii_digit())) {
             let mut j = i + 2;
             while j < b.len() && (b[j].is_ascii_digit() || (b[j] == b'.' && j + 1 < b.len() && b[j + 1].is_ascii_digit())) {
                 j += 1;
@@ -136,6 +136,19 @@ pub fn find_args_file(dir: &Path) -> Option<String> {
     None
 }
 
+/// The Minecraft version a Forge/NeoForge argument file is for. NeoForge 21.1.268 is for
+/// Minecraft 1.21.1, 21.0.x for 1.21, and 26.1.x for 26.1; Forge has it in front.
+pub fn args_file_version(af: &str) -> Option<String> {
+    let p: Vec<&str> = af.split('/').collect();
+    let (kind, v) = (*p.get(3)?, *p.get(4)?);
+    if kind != "neoforge" {
+        return version_in(v);
+    }
+    let mut n = v.split(['.', '-']).map(|x| x.parse::<u32>().ok());
+    let (a, b) = (n.next()??, n.next()??);
+    Some(if a >= 26 { format!("{}.{}", a, b) } else if b == 0 { format!("1.{}", a) } else { format!("1.{}.{}", a, b) })
+}
+
 /// Modpack settings from variables.txt (ServerStarter/serverpack) or manifest.json (CurseForge).
 pub fn modpack_info(dir: &Path) -> Option<Json> {
     if let Some(t) = util::read_string(&dir.join("variables.txt")) {
@@ -207,7 +220,7 @@ pub fn detect_server(dir: &Path) -> Json {
         out.set("args_file", af.as_str());
         out.set("loader", if af.contains("neoforged") { "neoforge" } else { "forge" });
         if out.get("mc_version").is_none() {
-            if let Some(v) = af.split('/').nth(4).and_then(|v| version_in(v)) {
+            if let Some(v) = args_file_version(&af) {
                 out.set("mc_version", v);
             }
         }
@@ -539,6 +552,18 @@ pub fn find_javas() -> Vec<Json> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn neoforge_versions() {
+        let f = |v: &str| args_file_version(&format!("libraries/net/neoforged/neoforge/{}/win_args.txt", v));
+        assert_eq!(f("21.1.268").as_deref(), Some("1.21.1"));
+        assert_eq!(f("21.0.10-beta").as_deref(), Some("1.21"));
+        assert_eq!(f("20.4.237").as_deref(), Some("1.20.4"));
+        assert_eq!(args_file_version("libraries/net/minecraftforge/forge/1.20.1-47.4.0/win_args.txt").as_deref(), Some("1.20.1"));
+        assert_eq!(args_file_version("libraries/net/neoforged/forge/1.20.1-47.1.106/win_args.txt").as_deref(), Some("1.20.1"));
+        assert_eq!(version_in("neoforge-21.1.268"), None);
+        assert_eq!(version_in("paper-1.21.4-123.jar").as_deref(), Some("1.21.4"));
+    }
     #[test]
     fn versions() {
         assert_eq!(version_in("forge-1.20.1-47.2.0.jar").as_deref(), Some("1.20.1"));

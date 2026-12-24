@@ -52,7 +52,7 @@ Every time a Minecraft server starts, Server Smithy checks it first and fixes co
 
 - **All files needed to start are there.** If the server jar is missing, or Forge / NeoForge is missing any of its library files, the mod loader is reinstalled (it reads the pack's `variables.txt` / `manifest.json` to get the right version), and the server starts by itself when that's done.
 - **The right Java is installed.** If the version Minecraft needs isn't on the PC, it's downloaded and the server starts afterwards.
-- **Client-only mods are taken out of server packs.** Shaders, menus, loading screens, HUD and sound mods crash servers. Each mod's own info file is read (`environment: client`, `clientSideOnly`, client-side-only dependencies), along with a list of well-known client-only mods. Any that match are moved to a `client-only` folder.
+- **Client-only mods are taken out of server packs.** Shaders, menus, loading screens, HUD and sound mods crash servers. Each mod's own info file is read (`environment: client`, `clientSideOnly`), along with a list of well-known client-only mods. Any that match are moved to a `client-only` folder.
 - **Broken mod files** (empty or half-downloaded) are moved to `broken-mods`, and **duplicate copies** of the same mod (the older one) to `duplicate-mods`.
 - **If it still crashes while starting**, the crash report is read. If a mod tried to load client-only game code, that mod is moved to `client-only` and the server is started again by itself. Damaged jars named in the crash are moved to `broken-mods`. Missing dependencies, the wrong Java and port conflicts are explained in plain words in the console.
 

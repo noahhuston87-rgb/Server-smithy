@@ -193,7 +193,10 @@ fn parts(s: &Arc<Server>) -> Result<(), String> {
 // ---------------------------------------------------------------- mod info
 #[derive(Clone, Default)]
 struct ModInfo {
+    /// What the file itself is, not what it mentions.
     ids: Vec<String>,
+    /// Mods it can't run without on a server.
+    needs: Vec<String>,
     client_only: Option<String>, // reason
     broken: bool,
 }
@@ -237,19 +240,52 @@ fn file_stem_key(file: &str) -> String {
     out
 }
 
-fn toml_values(text: &str, key: &str) -> Vec<String> {
-    let mut v = vec![];
+/// The parts of a mods.toml that matter: (own ids, needed mods, client-only).
+/// A file also lists mods it works with, needs or clashes with; those are not the mod itself.
+fn read_toml(text: &str) -> (Vec<String>, Vec<String>, bool) {
+    // "value" # comment
+    fn val(v: &str) -> String {
+        let v = v.trim();
+        match v.chars().next() {
+            Some(q @ ('"' | '\'')) => v[1..].split(q).next().unwrap_or("").to_string(),
+            _ => v.split('#').next().unwrap_or("").trim().to_string(),
+        }
+    }
+    let (mut ids, mut needs, mut client) = (vec![], vec![], false);
+    let mut section = String::new();
+    // The dependency being read: id, required, side
+    let mut dep: (String, bool, String) = Default::default();
+    fn close(d: &mut (String, bool, String), needs: &mut Vec<String>) {
+        let (id, req, side) = std::mem::take(d);
+        if req && side != "client" && !id.is_empty() && !["minecraft", "forge", "neoforge", "java", "javafml"].contains(&id.as_str()) {
+            needs.push(id);
+        }
+    }
     for l in text.lines() {
-        let t = l.trim();
-        if let Some(rest) = t.strip_prefix(key) {
-            let rest = rest.trim_start();
-            if let Some(val) = rest.strip_prefix('=') {
-                let val = val.trim().trim_matches('"').trim_matches('\'').to_string();
-                v.push(val);
+        let l = l.trim();
+        if l.starts_with('[') {
+            close(&mut dep, &mut needs);
+            section = l.trim_start_matches('[').split(']').next().unwrap_or("").trim().to_lowercase();
+            continue;
+        }
+        let Some((k, v)) = l.split_once('=') else { continue };
+        let (k, v) = (k.trim(), val(v));
+        if k == "clientSideOnly" && v == "true" && (section.is_empty() || section == "mods") {
+            client = true;
+        } else if (section == "mods" || section.is_empty()) && k == "modId" {
+            ids.push(v);
+        } else if section.starts_with("dependencies") {
+            match k {
+                "modId" => dep.0 = v.to_lowercase(),
+                "mandatory" => dep.1 = v == "true",
+                "type" => dep.1 = v.eq_ignore_ascii_case("required"),
+                "side" => dep.2 = v.to_lowercase(),
+                _ => {}
             }
         }
     }
-    v
+    close(&mut dep, &mut needs);
+    (ids, needs, client)
 }
 
 fn read_mod(path: &Path) -> ModInfo {
@@ -265,6 +301,9 @@ fn read_mod(path: &Path) -> ModInfo {
     // Fabric / Quilt
     if let Some(t) = z.read_name("fabric.mod.json").and_then(|b| String::from_utf8(b).ok()).and_then(|t| Json::parse(&t).ok()) {
         info.ids.push(t.str_or("id", ""));
+        if let Some(Json::Obj(d)) = t.get("depends") {
+            info.needs.extend(d.iter().map(|(k, _)| k.to_lowercase()).filter(|k| !["minecraft", "java", "fabricloader", "fabric", "fabric-api"].contains(&k.as_str()) && !k.starts_with("fabric-")));
+        }
         if t.str_or("environment", "*") == "client" {
             info.client_only = Some("its info file says it's client-only (environment: client)".into());
         }
@@ -280,23 +319,11 @@ fn read_mod(path: &Path) -> ModInfo {
     // Forge / NeoForge
     for f in ["META-INF/mods.toml", "META-INF/neoforge.mods.toml"] {
         if let Some(t) = z.read_name(f).and_then(|b| String::from_utf8(b).ok()) {
-            info.ids.extend(toml_values(&t, "modId").into_iter().filter(|i| !["minecraft", "forge", "neoforge"].contains(&i.as_str())));
-            if toml_values(&t, "clientSideOnly").iter().any(|v| v == "true") {
+            let (ids, needs, client) = read_toml(&t);
+            info.ids.extend(ids);
+            info.needs.extend(needs);
+            if client {
                 info.client_only = Some("its info file says it's client-only (clientSideOnly)".into());
-            }
-            // A required dependency on Minecraft itself that's marked CLIENT means client-only.
-            let mut block_mc = false;
-            for l in t.lines() {
-                let l = l.trim();
-                if l.starts_with("[[") {
-                    block_mc = false;
-                }
-                if let Some(v) = l.strip_prefix("modId").map(|r| r.trim_start().trim_start_matches('=').trim().trim_matches('"').to_string()) {
-                    block_mc = v == "minecraft" || v == "forge" || v == "neoforge";
-                }
-                if block_mc && l.starts_with("side") && l.contains("\"CLIENT\"") {
-                    info.client_only = Some("it only declares the client side".into());
-                }
             }
         }
     }
@@ -320,7 +347,7 @@ fn read_mod(path: &Path) -> ModInfo {
     info.ids.retain(|i| !i.is_empty());
     if info.client_only.is_none() {
         let file = path.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
-        if info.ids.iter().any(|i| known_client_only(i)) || known_client_only(&file_stem_key(&file)) {
+        if info.ids.iter().any(|i| known_client_only(i)) || info.ids.is_empty() && known_client_only(&file_stem_key(&file)) {
             info.client_only = Some("it's a known client-only mod (graphics, menus, sounds or HUD)".into());
         }
     }
@@ -341,16 +368,17 @@ fn scan_mods(s: &Server) -> Vec<(PathBuf, ModInfo)> {
         if !f.to_lowercase().ends_with(".jar") || !p.is_file() {
             continue;
         }
-        let sig = format!("{}|{}", e.metadata().map(|m| m.len()).unwrap_or(0), util::mtime_secs(&p));
+        let sig = format!("2|{}|{}", e.metadata().map(|m| m.len()).unwrap_or(0), util::mtime_secs(&p));
         let info = match cache.get(&f).filter(|c| c.str_or("sig", "") == sig) {
             Some(c) => ModInfo {
                 ids: c.get("ids").and_then(|a| a.as_arr()).map(|a| a.iter().filter_map(|x| x.as_str().map(|s| s.to_string())).collect()).unwrap_or_default(),
+                needs: c.get("needs").and_then(|a| a.as_arr()).map(|a| a.iter().filter_map(|x| x.as_str().map(|s| s.to_string())).collect()).unwrap_or_default(),
                 client_only: c.get("client").and_then(|x| x.as_str()).map(|x| x.to_string()),
                 broken: c.bool_or("broken", false),
             },
             None => read_mod(&p),
         };
-        let mut c = Json::obj().with("sig", sig).with("ids", Json::Arr(info.ids.iter().map(|i| Json::from(i.as_str())).collect())).with("broken", info.broken);
+        let mut c = Json::obj().with("sig", sig).with("ids", Json::Arr(info.ids.iter().map(|i| Json::from(i.as_str())).collect())).with("needs", Json::Arr(info.needs.iter().map(|i| Json::from(i.as_str())).collect())).with("broken", info.broken);
         if let Some(r) = &info.client_only {
             c.set("client", r.as_str());
         }
@@ -413,12 +441,74 @@ fn move_mod(s: &Server, path: &Path, folder: &str, why: &str) -> bool {
     }
 }
 
+/// Which of two files of one mod is newer: by the numbers in the name, then by date.
+fn newer_first(a: &Path, b: &Path) -> std::cmp::Ordering {
+    let nums = |p: &Path| -> Vec<u64> {
+        let n = p.file_stem().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
+        n.split(|c: char| !c.is_ascii_digit()).filter_map(|x| x.parse().ok()).collect()
+    };
+    nums(b).cmp(&nums(a)).then(util::mtime_secs(b).cmp(&util::mtime_secs(a)))
+}
+
+/// Put back mods that should not have been moved out: ones that aren't client-only or a
+/// second copy after all, and ones (`wanted`) that other mods can't run without.
+/// Mods that were caught crashing the server stay out.
+fn put_back(s: &Server, wanted: &[String]) -> usize {
+    let auto = moved_before(s);
+    let bad: Vec<String> = s.p().get("mods_crashed").and_then(|a| a.as_arr()).map(|a| a.iter().filter_map(|x| x.as_str().map(|s| s.to_lowercase())).collect()).unwrap_or_default();
+    let mods = s.dir().join("mods");
+    let mut have: Vec<String> = scan_mods(s).into_iter().flat_map(|(_, i)| i.ids).map(|i| i.to_lowercase()).collect();
+    let mut wanted: Vec<String> = wanted.to_vec();
+    let mut out: Vec<(PathBuf, ModInfo, bool)> = vec![];
+    for (folder, dup) in [("client-only", false), ("duplicate-mods", true)] {
+        let Ok(rd) = std::fs::read_dir(s.dir().join(folder)) else { continue };
+        for p in rd.flatten().map(|e| e.path()) {
+            let f = p.file_name().map(|f| f.to_string_lossy().to_lowercase()).unwrap_or_default();
+            if f.ends_with(".jar") && auto.contains(&f) && !bad.contains(&f) {
+                let i = read_mod(&p);
+                out.push((p, i, dup));
+            }
+        }
+    }
+    out.sort_by(|a, b| newer_first(&a.0, &b.0));
+    let mut n = 0;
+    loop {
+        // Each mod that goes back can need another one
+        let Some(k) = out.iter().position(|(_, i, dup)| {
+            let ids: Vec<String> = i.ids.iter().map(|x| x.to_lowercase()).collect();
+            let there = ids.iter().any(|x| have.contains(x));
+            !i.broken && !ids.is_empty() && !there && (*dup || i.client_only.is_none() || ids.iter().any(|x| wanted.contains(x)))
+        }) else { break };
+        let (p, i, _) = out.remove(k);
+        let f = p.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
+        let to = mods.join(&f);
+        if to.exists() || std::fs::rename(&p, &to).is_err() {
+            continue;
+        }
+        say(s, &format!("Put {} back in the mods folder: the server needs it.", f));
+        have.extend(i.ids.iter().map(|x| x.to_lowercase()));
+        wanted.extend(i.needs);
+        // It's ours to judge again, not something the user put back by hand
+        let mut pr = s.profile.lock().unwrap();
+        let left: Vec<Json> = pr.get("mods_auto_moved").and_then(|a| a.as_arr()).cloned().unwrap_or_default().into_iter().filter(|x| !x.as_str().map(|v| v.eq_ignore_ascii_case(&f)).unwrap_or(false)).collect();
+        pr.set("mods_auto_moved", Json::Arr(left));
+        n += 1;
+    }
+    if n > 0 {
+        s.save_profile();
+    }
+    n
+}
+
 /// Look at the mods folder and fix what's safe to fix. Returns how many files were moved.
 pub fn check_mods(s: &Server) -> usize {
     if !s.dir().join("mods").is_dir() {
         return 0;
     }
+    let needs: Vec<String> = scan_mods(s).into_iter().flat_map(|(_, i)| i.needs).collect();
+    put_back(s, &needs);
     let mods = scan_mods(s);
+    let needs: Vec<String> = mods.iter().filter(|(_, i)| i.client_only.is_none()).flat_map(|(_, i)| i.needs.clone()).collect();
     let before = moved_before(s);
     let mut keep = kept_by_user(s);
     // A file we moved before that's back in mods/: the user wants it. Respect that.
@@ -443,7 +533,7 @@ pub fn check_mods(s: &Server) -> usize {
             }
             continue;
         }
-        if let Some(why) = &info.client_only {
+        if let Some(why) = info.client_only.as_ref().filter(|_| !info.ids.iter().any(|i| needs.contains(&i.to_lowercase()))) {
             if move_mod(s, p, "client-only", why) {
                 moved += 1;
             }
@@ -457,8 +547,8 @@ pub fn check_mods(s: &Server) -> usize {
         if files.len() < 2 {
             continue;
         }
-        files.sort_by_key(|p| util::mtime_secs(p));
-        let newest = files.pop().unwrap();
+        files.sort_by(|a, b| newer_first(a, b));
+        let newest = files.remove(0);
         for old in files {
             let why = format!("two copies of mod \"{}\"; keeping {}", id, newest.file_name().unwrap_or_default().to_string_lossy());
             if move_mod(s, &old, "duplicate-mods", &why) {
@@ -631,6 +721,13 @@ pub fn preflight(s: &Arc<Server>) -> Result<(), String> {
         }
     }
 
+    // Older versions of Server Smithy read "neoforge 21.1.268" as Minecraft 1.268
+    if let Some(v) = crate::jars::find_args_file(&dir).and_then(|a| crate::jars::args_file_version(&a)).filter(|v| *v != s.mc_version()) {
+        say(s, &format!("This is a Minecraft {} server.", v));
+        s.profile.lock().unwrap().set("mc_version", v);
+        s.save_profile();
+    }
+
     // 2. Java.
     let setting = p.str_or("java", "auto");
     let mc = s.mc_version();
@@ -685,6 +782,26 @@ fn newest_crash_text(s: &Server, since: i64) -> String {
         text.push_str(&t[start..]);
     }
     text
+}
+
+/// (mod, what it needs, which version) from the loader's own words.
+fn missing_deps(text: &str) -> Vec<(String, String, String)> {
+    let mut v: Vec<(String, String, String)> = vec![];
+    let re = [
+        r"Mod (?:§\w)*([\w.-]+)(?:§\w)* requires (?:§\w)*([\w.-]+)(?:§\w)*(?: (?:§\w)*([^\n§]*))?",
+        r"Mod '[^']*' \(([\w.-]+)\) [^\n]*? requires ([^\n]*?) of (?:mod )?(?:'[^']*' \()?([\w-]+)\)?, which is missing",
+    ];
+    for (n, r) in re.iter().enumerate() {
+        let Ok(r) = fancy_regex::Regex::new(r) else { continue };
+        for c in r.captures_iter(text).flatten() {
+            let g = |i: usize| c.get(i).map(|m| m.as_str().trim().to_string()).unwrap_or_default();
+            let x = if n == 0 { (g(1), g(2), g(3)) } else { (g(1), g(3), g(2)) };
+            if !v.iter().any(|y| y.0 == x.0 && y.1 == x.1) {
+                v.push(x);
+            }
+        }
+    }
+    v
 }
 
 const CLIENT_MARKERS: &[&str] = &[
@@ -786,7 +903,10 @@ pub fn fix_crash(s: &Arc<Server>, started_at: i64) -> bool {
                 say(s, &format!("The crash points at {}, but you put it back by hand, so it's left alone.", f));
                 continue;
             }
-            fixed |= move_mod(s, p, "client-only", "the crash shows it tried to load client-only game code on the server");
+            if move_mod(s, p, "client-only", "the crash shows it tried to load client-only game code on the server") {
+                remember(s, "mods_crashed", &f);
+                fixed = true;
+            }
         }
         if !fixed {
             say(s, "The crash came from client-only game code, but the mod responsible couldn't be pinned down. Check the crash report on the Diagnostics page (Ask Claude can help).");
@@ -794,8 +914,22 @@ pub fn fix_crash(s: &Arc<Server>, started_at: i64) -> bool {
     }
 
     // Problems the player has to solve, explained plainly.
-    if lower.contains("missing or unsupported mandatory dependencies") || lower.contains("requires any version of") || lower.contains("which is missing!") {
-        say(s, "The crash says a mod needs another mod that isn't installed. Look for \"Missing or unsupported mandatory dependencies\" in the log above to see which one.");
+    let missing = missing_deps(&text);
+    if !missing.is_empty() {
+        let ids: Vec<String> = missing.iter().map(|m| m.1.to_lowercase()).collect();
+        if put_back(s, &ids) > 0 {
+            fixed = true;
+        } else {
+            let mut seen: Vec<&String> = vec![];
+            for (_, need, ver) in &missing {
+                if seen.contains(&need) {
+                    continue;
+                }
+                seen.push(need);
+                let by: Vec<&str> = missing.iter().filter(|m| &m.1 == need).map(|m| m.0.as_str()).collect();
+                say(s, &format!("The mod \"{}\"{} is missing or the wrong version. Needed by: {}. Add it on the Mods tab.", need, if ver.is_empty() { String::new() } else { format!(" ({})", ver) }, by.join(", ")));
+            }
+        }
     }
     if lower.contains("unsupportedclassversionerror") || lower.contains("has been compiled by a more recent version of the java runtime") {
         if s.p().str_or("java", "auto") != "auto" {
@@ -830,6 +964,64 @@ mod tests {
         p
     }
 
+    /// All the Mods 10: big mods mention graphics mods and list what they need first.
+    #[test]
+    fn leaves_real_mods_alone_and_puts_them_back() {
+        let root = std::env::temp_dir().join(format!("smithy-atm-{}", util::now_ms()));
+        let mods = root.join("server").join("mods");
+        let co = root.join("server").join("client-only");
+        let du = root.join("server").join("duplicate-mods");
+        for d in [&mods, &co, &du] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        let s = Server::open("t".into(), root.clone());
+        let toml = |own: &str, deps: &[(&str, &str, &str)]| format!("[[mods]] #mandatory\nmodId = \"{own}\" #mandatory\n{}", deps.iter().map(|(i, t, d)| format!("[[dependencies.\"{own}\"]]\n    modId=\"{i}\"\n    type=\"{t}\"\n    side=\"{d}\"\n")).collect::<String>());
+        let n = "META-INF/neoforge.mods.toml";
+        // Wrongly moved out by an older version
+        jar(&co, "create-1.21.1-6.0.10.jar", &[(n, &toml("create", &[("neoforge", "required", "BOTH"), ("sodium", "optional", "CLIENT")]))]);
+        jar(&co, "MouseTweaks-1.jar", &[(n, &toml("mousetweaks", &[]))]);
+        jar(&co, "crasher-1.jar", &[(n, &toml("crasher", &[]))]);
+        jar(&du, "adastra-1.jar", &[(n, "[[dependencies.ad_astra]]\nmodId = \"resourcefullib\"\ntype = \"required\"\nside = \"BOTH\"\n[[mods]]\nmodId = \"ad_astra\"\n")]);
+        jar(&du, "cc-tweaked-1.21.1-forge-1.113.1.jar", &[(n, &toml("computercraft", &[]))]);
+        for f in ["create-1.21.1-6.0.10.jar", "MouseTweaks-1.jar", "crasher-1.jar", "adastra-1.jar", "cc-tweaked-1.21.1-forge-1.113.1.jar"] {
+            remember(&s, "mods_auto_moved", f);
+        }
+        remember(&s, "mods_crashed", "crasher-1.jar");
+        jar(&mods, "resourcefullib-1.jar", &[(n, &toml("resourcefullib", &[]))]);
+        jar(&mods, "copycats-3.jar", &[(n, &toml("copycats", &[("create", "required", "BOTH")]))]);
+        jar(&mods, "cc-tweaked-1.21.1-forge-1.120.2.jar", &[(n, &toml("computercraft", &[]))]);
+        // The lower version has the later date
+        jar(&mods, "dup-2.0.jar", &[(n, &toml("dup", &[]))]);
+        jar(&mods, "dup-1.0.jar", &[(n, &toml("dup", &[]))]);
+        // Client-only, but another mod can't do without it
+        jar(&mods, "konkrete-1.jar", &[(n, &toml("konkrete", &[]))]);
+        jar(&mods, "usesit-1.jar", &[(n, &toml("usesit", &[("konkrete", "required", "BOTH")]))]);
+
+        assert_eq!(check_mods(&s), 1);
+        let ls = |d: &Path| { let mut v: Vec<String> = std::fs::read_dir(d).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).filter(|f| f.ends_with(".jar")).collect(); v.sort(); v };
+        assert_eq!(ls(&mods), ["adastra-1.jar", "cc-tweaked-1.21.1-forge-1.120.2.jar", "copycats-3.jar", "create-1.21.1-6.0.10.jar", "dup-2.0.jar", "konkrete-1.jar", "resourcefullib-1.jar", "usesit-1.jar"]);
+        assert_eq!(ls(&co), ["MouseTweaks-1.jar", "crasher-1.jar"]);
+        // And again: nothing changes, nothing counts as put back by hand
+        assert_eq!(check_mods(&s), 0);
+        assert!(kept_by_user(&s).is_empty());
+
+        let m = missing_deps("\tFailure message: Mod enderdrives requires ae2 19.2.12 or above\n\t\tCurrently, ae2 is not installed\n\t - Mod 'Foo' (foo) 1.0 requires any version of bar, which is missing!\n");
+        assert_eq!(m, [("enderdrives".to_string(), "ae2".to_string(), "19.2.12 or above".to_string()), ("foo".to_string(), "bar".to_string(), "any version".to_string())]);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Real files, when they are around: SMITHY_JARS=<folder>
+    #[test]
+    fn real_jars() {
+        let Ok(d) = std::env::var("SMITHY_JARS") else { return };
+        let mut v = vec![];
+        util::walk_files(Path::new(&d), &mut v);
+        for p in v {
+            let i = read_mod(&p);
+            println!("{} => {:?} needs {:?} client {:?} broken {}", p.file_name().unwrap().to_string_lossy(), i.ids, i.needs, i.client_only, i.broken);
+        }
+    }
+
     #[test]
     fn finds_client_and_broken_and_duplicate_mods() {
         let root = std::env::temp_dir().join(format!("smithy-doctor-{}", util::now_ms()));
@@ -853,11 +1045,11 @@ mod tests {
         let left: Vec<String> = std::fs::read_dir(&mods).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
         let co: Vec<String> = std::fs::read_dir(root.join("server/client-only")).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
         println!("left {:?}\nclient {:?}", left, co);
-        assert_eq!(moved, 6);
-        for f in ["fabricboth-1.0.jar", "realmod-1.0.jar", "OldMod-1.12.2.jar", "dup-2.0.jar"] {
+        assert_eq!(moved, 5);
+        for f in ["fabricboth-1.0.jar", "realmod-1.0.jar", "sidedep-1.0.jar", "OldMod-1.12.2.jar", "dup-2.0.jar"] {
             assert!(left.contains(&f.to_string()), "{} should stay", f);
         }
-        for f in ["fabricclient-1.0.jar", "forgeclient-1.0.jar", "sidedep-1.0.jar", "oculus-mc1.20.1-1.6.9.jar"] {
+        for f in ["fabricclient-1.0.jar", "forgeclient-1.0.jar", "oculus-mc1.20.1-1.6.9.jar"] {
             assert!(co.contains(&f.to_string()), "{} should be client-only", f);
         }
         assert!(root.join("server/broken-mods/broken.jar").exists());
