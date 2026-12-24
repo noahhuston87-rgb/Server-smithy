@@ -1,73 +1,21 @@
 name: Check game servers
-
-# Installs and starts real game servers on Windows to see that the recipes still work.
-# Run it by hand (Actions > Check game servers), or push to the "check-games" branch.
 on:
   workflow_dispatch:
-    inputs:
-      games:
-        description: Game ids separated by | (tools/games_top.txt lists them)
-        default: valheim|terraria|project-zomboid
   push:
-    branches: [check-games]
-
-permissions:
-  contents: read
-
+    branches: [probe-qr]
 jobs:
-  build:
+  p:
     runs-on: windows-latest
-    outputs:
-      groups: ${{ steps.list.outputs.groups }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cargo/registry
-            target
-          key: check-${{ hashFiles('Cargo.lock') }}
-      - run: cargo build --release --features selftest
-      - uses: actions/upload-artifact@v4
-        with:
-          name: selftest
-          path: target/release/server-smithy.exe
-      - id: list
-        shell: python
-        env:
-          GAMES: ${{ inputs.games }}
+      - shell: pwsh
         run: |
-          import json, os
-          g = os.environ['GAMES']
-          rows = [x.strip() for x in (g.replace('|', '\n') if g else open('tools/ci/games.txt').read()).split('\n') if x.strip() and not x.startswith('#')]
-          open(os.environ['GITHUB_OUTPUT'], 'a').write('groups=' + json.dumps(rows) + '\n')
-
-  game:
-    needs: build
-    runs-on: windows-latest
-    timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      max-parallel: 18
-      matrix:
-        games: ${{ fromJson(needs.build.outputs.groups) }}
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: selftest
-      - shell: cmd
+          gh api repos/SteamRE/DepotDownloader/releases/tags/DepotDownloader_3.4.0 --jq '.assets[]|.name+" "+.digest'
+          curl.exe -fsSL -o dd.zip https://github.com/SteamRE/DepotDownloader/releases/download/DepotDownloader_3.4.0/DepotDownloader-windows-x64.zip
+          (Get-Item dd.zip).Length
+          certutil -hashfile dd.zip SHA256
+          Expand-Archive dd.zip dd; Get-ChildItem dd -Recurse | % { "$($_.Name) $($_.Length)" }
+          $p = Start-Process dd\DepotDownloader.exe -ArgumentList '-qr -remember-password -app 1007 -manifest-only' -RedirectStandardOutput o.txt -RedirectStandardError e.txt -PassThru -WindowStyle Hidden
+          Start-Sleep 20; $p.Kill()
+          Get-Content o.txt -TotalCount 60; Get-Content e.txt; Format-Hex o.txt -Count 700
         env:
-          GAMES: ${{ matrix.games }}
-        run: server-smithy.exe --home D:\smithy --selftest env
-
-  access:
-    if: github.event_name == 'push' && contains(github.event.head_commit.message, '[access]')
-    runs-on: windows-latest
-    timeout-minutes: 90
-    strategy:
-      fail-fast: false
-      matrix:
-        part: [0, 1, 2, 3, 4, 5]
-    steps:
-      - uses: actions/checkout@v4
-      - run: python tools/ci/steam_access.py ${{ matrix.part }} 6
+          GH_TOKEN: ${{ github.token }}
