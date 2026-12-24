@@ -967,9 +967,14 @@ pub fn unpack(file: &Path, dest: &Path) -> Result<(), String> {
     if n.ends_with(".zip") || n.ends_with(".mcpack") || n.ends_with(".mcaddon") {
         let mut z = crate::zip::ZipReader::open(file)?;
         let entries = z.entries.clone();
-        for e in entries.iter().filter(|e| !e.name.ends_with('/') && !e.name.ends_with('\\')) {
+        for e in entries.iter() {
             let rel = e.name.replace('\\', "/");
             if rel.split('/').any(|x| x == "..") || rel.starts_with('/') || rel.contains(':') {
+                continue;
+            }
+            // Empty folders matter: some servers don't save when the folder isn't there
+            if rel.ends_with('/') {
+                std::fs::create_dir_all(dest.join(&rel)).map_err(|e| e.to_string())?;
                 continue;
             }
             z.extract_to(e, &dest.join(&rel))?;
@@ -1318,7 +1323,8 @@ pub fn install_now(app: &Arc<App>, s: &Arc<Server>) -> Result<(), String> {
             }
         }
         if has(st, "z") {
-            lift(s, &g);
+            let later = stages[i + 1..].iter().map(|x| x.to_string()).collect::<String>();
+            lift(s, &g, &later);
         }
     }
     for (p, t) in &keep {
@@ -1352,7 +1358,7 @@ pub fn install_now(app: &Arc<App>, s: &Arc<Server>) -> Result<(), String> {
 }
 /// Some archives have everything inside one folder (and games change that now and then). When the
 /// server program turns up exactly one folder too deep, move that folder's contents up.
-fn lift(s: &Server, g: &Json) {
+fn lift(s: &Server, g: &Json, later: &str) {
     let Some(exe) = exe_path(s, g) else { return };
     let (Some(home), Some(name)) = (exe.parent(), exe.file_name()) else { return };
     if exe.is_file() || home != base_dir(s, g).as_path() {
@@ -1361,6 +1367,10 @@ fn lift(s: &Server, g: &Json) {
     let Ok(rd) = std::fs::read_dir(home) else { return };
     let deep: Vec<PathBuf> = rd.flatten().map(|e| e.path()).filter(|p| p.join(name).is_file()).collect();
     let [d] = deep.as_slice() else { return };
+    // A later step moves these files itself
+    if d.file_name().map(|n| later.contains(&*n.to_string_lossy())).unwrap_or(true) {
+        return;
+    }
     let Ok(rd) = std::fs::read_dir(d) else { return };
     for e in rd.flatten() {
         let to = home.join(e.file_name());
@@ -1496,7 +1506,7 @@ pub fn run_path(s: &Server, g: &Json) -> Option<PathBuf> {
     let mut exe = exe_path(s, g)?;
     let in_unreal = exe.parent().map(|p| p.to_string_lossy().replace('\\', "/").to_lowercase().ends_with("/binaries/win64")).unwrap_or(false);
     // Unreal servers that ship a console version can be closed properly; the other kind can't.
-    if let Some(n) = exe.file_name().and_then(|n| n.to_str()).filter(|n| (n.contains("-Win64-") || in_unreal || has(g, "twin")) && !n.ends_with("-Cmd.exe")).and_then(|n| n.strip_suffix(".exe")) {
+    if let Some(n) = exe.file_name().and_then(|n| n.to_str()).filter(|n| !has(g, "notwin") && (n.contains("-Win64-") || in_unreal || has(g, "twin")) && !n.ends_with("-Cmd.exe")).and_then(|n| n.strip_suffix(".exe")) {
         let (theirs, ours) = (exe.with_file_name(format!("{}-Cmd.exe", n)), exe.with_file_name(format!("{}{}", n, TWIN)));
         if theirs.is_file() {
             exe = theirs;
