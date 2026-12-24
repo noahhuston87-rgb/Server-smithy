@@ -11,7 +11,7 @@ use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const URL: &str = "https://github.com/SteamRE/DepotDownloader/releases/download/DepotDownloader_3.4.0/DepotDownloader-windows-x64.zip";
-const SHA256: &str = "c2fe799c6b8cbb05743668fad98504283ddfb92a03f94b7b9d661fc3e2ddf244";
+const SHA256: &str = "41c9e9f0df54b3ad02e67a11726756e5c73283bd7c2e1b04acfa5ae4c2ed3767";
 
 #[derive(Clone, Default)]
 pub struct Qr {
@@ -233,7 +233,7 @@ pub fn download(app: &App, s: Option<&Server>, user: &str, id: &str, item: Optio
     if let Some(i) = item {
         a.extend(["-pubfile".into(), i.into()]);
     } else if !branch.is_empty() {
-        a.extend(["-branch".into(), branch.into()]);
+        a.extend(["-beta".into(), branch.into()]);
     }
     let mut g = Got::default();
     let mut shown = Instant::now() - Duration::from_secs(5);
