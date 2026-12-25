@@ -34,12 +34,47 @@ jobs:
       - name: Test
         run: cargo test --release
 
+      - name: Build
+        run: cargo build --release
+
+      - name: Make the installer
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress | Out-Null }
+          $v = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+          & $iscc /Qp "/DAppVersion=$v" installer\server-smithy.iss
+          if ($LASTEXITCODE) { throw "Inno Setup failed" }
+          New-Item -ItemType Directory dist | Out-Null
+          Copy-Item target\release\server-smithy.exe dist\Server-Smithy.exe
+          Copy-Item ServerSmithy-Setup.exe dist\
+
+      - name: Install, open, close, uninstall
+        shell: pwsh
+        run: |
+          $dir = "$env:LOCALAPPDATA\Programs\Server Smithy"
+          Start-Process .\ServerSmithy-Setup.exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait
+          if (-not (Test-Path "$dir\Server Smithy.exe")) { throw "Not installed" }
+          $p = Start-Process "$dir\Server Smithy.exe" -ArgumentList '--home','D:\run' -PassThru
+          Start-Sleep 12
+          if ($p.HasExited) { Get-Content D:\run\*.log; throw "It closed by itself" }
+          # A second copy hands over to the first and exits
+          $q = Start-Process "$dir\Server Smithy.exe" -ArgumentList '--home','D:\run' -PassThru
+          if (-not $q.WaitForExit(15000)) { throw "The second copy kept running" }
+          Start-Process "$dir\Server Smithy.exe" -ArgumentList '--home','D:\run','--quit' -Wait
+          if (-not $p.WaitForExit(20000)) { throw "It didn't quit when asked" }
+          Start-Process "$dir\unins000.exe" -ArgumentList '/VERYSILENT' -Wait
+          Start-Sleep 3
+          if (Test-Path "$dir\Server Smithy.exe") { throw "Not removed" }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: server-smithy-windows
+          path: dist/*
+
       - name: Steam sign-in against the real SteamCMD
         timeout-minutes: 12
         run: cargo test --release real_ -- --ignored --nocapture --test-threads 1
-
-      - name: Build
-        run: cargo build --release
 
       # Opens the real window with a few sample servers and takes pictures of the screens.
       - name: Open the window
@@ -74,36 +109,6 @@ jobs:
           name: screens
           path: shots/*.png
 
-      - name: Make the installer
-        shell: pwsh
-        run: |
-          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
-          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress | Out-Null }
-          $v = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
-          & $iscc /Qp "/DAppVersion=$v" installer\server-smithy.iss
-          if ($LASTEXITCODE) { throw "Inno Setup failed" }
-          New-Item -ItemType Directory dist | Out-Null
-          Copy-Item target\release\server-smithy.exe dist\Server-Smithy.exe
-          Copy-Item ServerSmithy-Setup.exe dist\
-
-      - name: Install, open, close, uninstall
-        shell: pwsh
-        run: |
-          $dir = "$env:LOCALAPPDATA\Programs\Server Smithy"
-          Start-Process .\ServerSmithy-Setup.exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait
-          if (-not (Test-Path "$dir\Server Smithy.exe")) { throw "Not installed" }
-          $p = Start-Process "$dir\Server Smithy.exe" -ArgumentList '--home','D:\run' -PassThru
-          Start-Sleep 12
-          if ($p.HasExited) { Get-Content D:\run\*.log; throw "It closed by itself" }
-          # A second copy hands over to the first and exits
-          $q = Start-Process "$dir\Server Smithy.exe" -ArgumentList '--home','D:\run' -PassThru
-          if (-not $q.WaitForExit(15000)) { throw "The second copy kept running" }
-          Start-Process "$dir\Server Smithy.exe" -ArgumentList '--home','D:\run','--quit' -Wait
-          if (-not $p.WaitForExit(20000)) { throw "It didn't quit when asked" }
-          Start-Process "$dir\unins000.exe" -ArgumentList '/VERYSILENT' -Wait
-          Start-Sleep 3
-          if (Test-Path "$dir\Server Smithy.exe") { throw "Not removed" }
-
       - name: Update from 3.1 the way the app does it
         shell: pwsh
         run: |
@@ -135,11 +140,6 @@ jobs:
           foreach ($n in 'Berk','Vikings') { if (-not (Test-Path "$old\servers\$n\smithy-rs.json")) { throw "$n is gone" } }
           Get-Content "$old\*.log" | Select-Object -Last 12
           Start-Process $exe -ArgumentList '--quit' -Wait
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: server-smithy-windows
-          path: dist/*
 
       - name: Publish release
         if: github.event_name == 'release'
