@@ -242,8 +242,7 @@ impl Gui {
         let d = draft.to_string();
         self.act_then(&self.path("profile"), body, move |g, _| {
             g.drafts.remove(&d);
-            let up = g.server(&g.sel).map(|s| s.str_or("status", "") == "running").unwrap_or(false);
-            g.toast(if up { "Saved. Restart the server to apply." } else { "Saved" });
+            g.toast("Saved");
         });
     }
     pub fn pick_file(&self, title: &str, kind: &str, exts: &[&str], then: impl FnOnce(&mut Gui, std::path::PathBuf) + Send + 'static) {
@@ -755,34 +754,40 @@ impl Gui {
         std::thread::spawn(move || crate::shutdown(&a));
     }
     fn draw_toasts(&mut self, ctx: &egui::Context) {
-        self.toasts.retain(|t| t.at.elapsed() < Duration::from_millis(if t.bad { 9000 } else { 3800 }));
+        self.toasts.retain(|t| t.at.elapsed() < Duration::from_millis(if t.bad { 9000 } else if t.text == "Saved" { 1500 } else { 3800 }));
         if self.toasts.is_empty() {
             return;
         }
-        let mut close = None;
-        Area::new(Id::unique("toasts")).order(Order::Tooltip).anchor(Align2::RIGHT_BOTTOM, vec2(-22.0, -22.0)).show(ctx, |ui| {
-            ui.with_layout(Layout::bottom_up(Align::Max), |ui| {
-                for (i, t) in self.toasts.iter().enumerate().rev().take(4) {
-                    let c = if t.bad { BAD } else { GOOD };
-                    let r = Frame::new().fill(Color32::from_rgb(26, 28, 31)).stroke(Stroke::new(1.0, c.gamma_multiply(0.5))).corner_radius(6).shadow(ctx.global_style().visuals.popup_shadow).inner_margin(Margin::symmetric(14, 10)).show(ui, |ui| {
-                        ui.set_max_width(400.0);
-                        // horizontal_top would stretch it to the top of the window here
-                        ui.allocate_ui_with_layout(vec2(ui.available_width(), 18.0), Layout::left_to_right(Align::Min), |ui| {
-                            ui.label(RichText::new(if t.bad { ic::WARNING_CIRCLE } else { ic::CHECK_CIRCLE }).color(c).size(17.0));
-                            ui.add(Label::new(&t.text).wrap());
-                        });
-                    });
-                    if r.response.interact(Sense::click()).clicked() {
-                        close = Some(i);
-                    }
-                }
-            });
-        });
+        let close = toast_list(ctx, &self.toasts);
         if let Some(i) = close {
             self.toasts.remove(i);
         }
         ctx.request_repaint_after(Duration::from_millis(400));
     }
+}
+
+/// The messages in the corner. Each one is only as big as its own text, and "Saved" kinds let
+/// clicks through to whatever is under them. Problems stay longer and close when clicked.
+fn toast_list(ctx: &egui::Context, toasts: &[Toast]) -> Option<usize> {
+    let mut close = None;
+    let mut y = -22.0;
+    for (i, t) in toasts.iter().enumerate().rev().take(4) {
+        let c = if t.bad { BAD } else { GOOD };
+        let r = Area::new(Id::unique(("toast", t.at))).order(Order::Tooltip).interactable(t.bad).anchor(Align2::RIGHT_BOTTOM, vec2(-22.0, y)).show(ctx, |ui| {
+            Frame::new().fill(Color32::from_rgb(26, 28, 31)).stroke(Stroke::new(1.0, c.gamma_multiply(0.5))).corner_radius(6).shadow(ctx.global_style().visuals.popup_shadow).inner_margin(Margin::symmetric(10, 6)).show(ui, |ui| {
+                ui.set_max_width(400.0);
+                ui.horizontal_top(|ui| {
+                    ui.label(RichText::new(if t.bad { ic::WARNING_CIRCLE } else { ic::CHECK_CIRCLE }).color(c).size(17.0));
+                    ui.add(Label::new(&t.text).wrap().selectable(false));
+                });
+            });
+        });
+        y -= r.response.rect.height() + 8.0;
+        if t.bad && r.response.interact(Sense::click()).clicked() {
+            close = Some(i);
+        }
+    }
+    close
 }
 
 /// An address for signing in, printed in the last few lines.
@@ -940,4 +945,34 @@ impl Gui {
 
 pub fn about_line() -> String {
     format!("Version {}", VERSION)
+}
+
+#[cfg(test)]
+mod toast_tests {
+    use super::*;
+    #[test]
+    fn small_and_out_of_the_way() {
+        let ctx = egui::Context::default();
+        let now = Instant::now();
+        let list = [
+            Toast { text: "Saved".into(), bad: false, at: now },
+            Toast { text: "Couldn't save".into(), bad: true, at: now + Duration::from_millis(5) },
+        ];
+        let screen = Rect::from_min_size(pos2(0.0, 0.0), vec2(1280.0, 720.0));
+        for _ in 0..4 {
+            let _ = ctx.run_ui(egui::RawInput { screen_rect: Some(screen), ..Default::default() }, |ui| {
+                toast_list(ui.ctx(), &list);
+            });
+        }
+        let size = |t: &Toast| ctx.memory(|m| m.area_rect(Id::unique(("toast", t.at)))).unwrap();
+        for t in &list {
+            let r = size(t);
+            assert!(r.height() < 60.0 && r.width() < 440.0, "{:?}", r);
+        }
+        assert!(size(&list[0]).width() < 110.0 && size(&list[0]).height() < 40.0, "{:?}", size(&list[0]));
+        let on = |p: Pos2| ctx.layer_id_at(p).map(|l| l.order) == Some(Order::Tooltip);
+        assert!(!on(size(&list[0]).center()), "a Saved message must let clicks through");
+        assert!(on(size(&list[1]).center()), "a problem closes when clicked");
+        assert!(!on(pos2(1100.0, 300.0)) && !on(pos2(640.0, 360.0)), "nothing else is covered");
+    }
 }

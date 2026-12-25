@@ -571,10 +571,10 @@ impl Gui {
                             if pw.is_empty() {
                                 b.remove("remote_password");
                             }
-                            self.act_then("settings", b, |g, j| {
+                            self.act_then("settings", b, |g, _| {
                                 g.drafts.remove("app|remote");
                                 g.bus.stale("settings");
-                                g.toast(&j.str_or("note", "Saved"));
+                                g.toast("Saved");
                             });
                         }
                     }

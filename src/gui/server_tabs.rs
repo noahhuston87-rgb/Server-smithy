@@ -99,18 +99,17 @@ impl Gui {
                 }
                 self.save_profile(b, &key);
             }
-            "settings" => self.act_then(&self.path("settings"), Json::obj().with("values", vals(&d)), move |g, j| {
+            "settings" => self.act_then(&self.path("settings"), Json::obj().with("values", vals(&d)), move |g, _| {
                 g.drafts.remove(&key);
-                g.toast(&j.str_or("note", "Saved"));
+                g.toast("Saved");
             }),
-            "gset" | "gmods" => self.act_then(&self.path("gset"), Json::obj().with("values", vals(&d)), move |g, j| {
+            "gset" | "gmods" => self.act_then(&self.path("gset"), Json::obj().with("values", vals(&d)), move |g, _| {
                 g.drafts.remove(&key);
-                g.toast(&j.str_or("note", "Saved"));
+                g.toast("Saved");
             }),
             "rules" => {
                 let sel = self.sel.clone();
                 let app = self.app.clone();
-                let n = d.0.len();
                 self.bus.work(
                     move || {
                         for (k, v) in &d.0 {
@@ -127,7 +126,7 @@ impl Gui {
                         match r {
                             Ok(_) => {
                                 g.drafts.remove(&key);
-                                g.toast(&format!("Applied {} game rule{}", n, if n == 1 { "" } else { "s" }));
+                                g.toast("Saved");
                             }
                             Err(e) => g.oops(&e),
                         }
@@ -159,7 +158,7 @@ impl Gui {
                         match r {
                             Ok(()) => {
                                 g.drafts.remove(&key);
-                                g.toast("Saved. Restart the server to apply.");
+                                g.toast("Saved");
                             }
                             Err(e) => g.oops(&e),
                         }
@@ -1038,7 +1037,7 @@ impl Gui {
                         let t = self.ui.cfg_text.clone();
                         self.act_then(&self.path("config-file"), Json::obj().with("path", self.ui.cfg_file.as_str()).with("text", t.as_str()), move |g, _| {
                             g.ui.cfg_orig = t;
-                            g.toast("Saved. Restart the server to apply.");
+                            g.toast("Saved");
                         });
                     }
                     if btn_if(ui, dirty, "Discard").clicked() {

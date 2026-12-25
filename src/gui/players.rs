@@ -260,9 +260,9 @@ impl Gui {
             ui.horizontal(|ui| {
                 if silver_if(ui, !online && !ed.is_empty(), "Save character").clicked() {
                     let edits: Vec<Json> = ed.iter().map(|(k, v)| Json::obj().with("path", Json::Arr(k.split('/').map(Json::from).collect())).with("value", v.as_str())).collect();
-                    self.act_then(&self.path("dat"), Json::obj().with("name", name.as_str()).with("uuid", uuid.as_str()).with("edits", Json::Arr(edits)), |g, j| {
+                    self.act_then(&self.path("dat"), Json::obj().with("name", name.as_str()).with("uuid", uuid.as_str()).with("edits", Json::Arr(edits)), |g, _| {
                         g.ui.player_edits.clear();
-                        g.toast(&format!("Saved {} change(s)", j.i64_or("changed", 0)));
+                        g.toast("Saved");
                     });
                 }
                 if !ed.is_empty() && btn(ui, "Discard").clicked() {
