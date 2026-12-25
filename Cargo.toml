@@ -1,6 +1,6 @@
 [package]
 name = "server-smithy"
-version = "4.2.4"
+version = "4.2.5"
 edition = "2021"
 description = "Server Smithy - run any game server on your own PC"
 

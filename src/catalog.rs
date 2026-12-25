@@ -98,25 +98,105 @@ pub const GAMERULES: &[(&str, &str, &str, u32)] = &[
     ("maxCommandChainLength", "int", "Command chain limit", 12),
 ];
 
-pub fn gamerules_json(minor: u32) -> Json {
-    Json::Arr(
-        GAMERULES
-            .iter()
-            .filter(|g| minor >= g.3)
-            .map(|(n, t, d, _)| {
-                let def = match *n {
-                    "randomTickSpeed" => "3",
-                    "spawnRadius" => "10",
-                    "maxEntityCramming" => "24",
-                    "playersSleepingPercentage" => "100",
-                    "maxCommandChainLength" => "65536",
-                    "keepInventory" | "doImmediateRespawn" | "reducedDebugInfo" | "disableElytraMovementCheck" | "universalAnger" => "false",
-                    _ => "true",
-                };
-                Json::obj().with("name", *n).with("type", *t).with("desc", *d).with("default", def)
-            })
-            .collect(),
-    )
+/// Minecraft 1.21.11 and the 26 versions renamed every game rule: keepInventory became
+/// keep_inventory, doDaylightCycle became advance_time. The old names are refused there.
+/// (old name, new name)
+const RENAMED: &[(&str, &str)] = &[
+    ("keepInventory", "keep_inventory"),
+    ("doDaylightCycle", "advance_time"),
+    ("doWeatherCycle", "advance_weather"),
+    ("doMobSpawning", "spawn_mobs"),
+    ("mobGriefing", "mob_griefing"),
+    ("doFireTick", "fire_spread_radius_around_player"),
+    ("doMobLoot", "mob_drops"),
+    ("doTileDrops", "block_drops"),
+    ("doEntityDrops", "entity_drops"),
+    ("naturalRegeneration", "natural_health_regeneration"),
+    ("doInsomnia", "spawn_phantoms"),
+    ("doImmediateRespawn", "immediate_respawn"),
+    ("drowningDamage", "drowning_damage"),
+    ("fallDamage", "fall_damage"),
+    ("fireDamage", "fire_damage"),
+    ("freezeDamage", "freeze_damage"),
+    ("doPatrolSpawning", "spawn_patrols"),
+    ("doTraderSpawning", "spawn_wandering_traders"),
+    ("doWardenSpawning", "spawn_wardens"),
+    ("announceAdvancements", "show_advancement_messages"),
+    ("showDeathMessages", "show_death_messages"),
+    ("commandBlockOutput", "command_block_output"),
+    ("sendCommandFeedback", "send_command_feedback"),
+    ("logAdminCommands", "log_admin_commands"),
+    ("reducedDebugInfo", "reduced_debug_info"),
+    ("spectatorsGenerateChunks", "spectators_generate_chunks"),
+    ("disableElytraMovementCheck", "elytra_movement_check"),
+    ("disableRaids", "raids"),
+    ("forgiveDeadPlayers", "forgive_dead_players"),
+    ("universalAnger", "universal_anger"),
+    ("randomTickSpeed", "random_tick_speed"),
+    ("spawnRadius", "respawn_radius"),
+    ("maxEntityCramming", "max_entity_cramming"),
+    ("playersSleepingPercentage", "players_sleeping_percentage"),
+    ("maxCommandChainLength", "max_command_sequence_length"),
+];
+
+/// Does this Minecraft version use the new game rule names?
+pub fn new_rule_names(mc: &str) -> bool {
+    let patch: u32 = mc.split('.').nth(2).and_then(|p| p.split(|c: char| !c.is_ascii_digit()).next()).and_then(|p| p.parse().ok()).unwrap_or(0);
+    let minor = crate::server::mc_minor(mc);
+    minor >= 26 || (minor == 21 && patch >= 11)
+}
+
+/// A rule and its value the way this Minecraft version wants them. Names it doesn't
+/// know (rules from mods) stay as they are.
+pub fn rule_for(mc: &str, name: &str, value: &str) -> (String, String) {
+    let same = (name.to_string(), value.to_string());
+    if !new_rule_names(mc) {
+        return same;
+    }
+    let Some((old, new)) = RENAMED.iter().find(|(o, _)| *o == name) else { return same };
+    let v = match (*old, value) {
+        // These two were turned around
+        ("disableElytraMovementCheck" | "disableRaids", "true") => "false",
+        ("disableElytraMovementCheck" | "disableRaids", "false") => "true",
+        // On/off became a distance
+        ("doFireTick", "true") => "128",
+        ("doFireTick", "false") => "0",
+        _ => value,
+    };
+    (new.to_string(), v.to_string())
+}
+
+pub fn gamerules_json(mc: &str) -> Json {
+    let minor = crate::server::mc_minor(mc);
+    let new = new_rule_names(mc);
+    let mut list: Vec<Json> = GAMERULES
+        .iter()
+        .filter(|g| minor >= g.3)
+        .map(|(n, t, d, _)| {
+            let def = match *n {
+                "randomTickSpeed" => "3",
+                "spawnRadius" => "10",
+                "maxEntityCramming" => "24",
+                "playersSleepingPercentage" => "100",
+                "maxCommandChainLength" => "65536",
+                "keepInventory" | "doImmediateRespawn" | "reducedDebugInfo" | "disableElytraMovementCheck" | "universalAnger" => "false",
+                _ => "true",
+            };
+            let (name, def) = rule_for(mc, n, def);
+            let (t, d) = match *n {
+                "doFireTick" if new => ("int", "How near a player fire spreads (128 normal, 0 = off)"),
+                "disableElytraMovementCheck" if new => ("bool", "Check elytra speed"),
+                _ => (*t, *d),
+            };
+            Json::obj().with("name", name).with("type", t).with("desc", d).with("default", def)
+        })
+        .collect();
+    if minor >= 26 {
+        for (n, d) in [("pvp", "Players can hurt each other"), ("spawn_monsters", "Monsters spawn"), ("raids", "Raids happen"), ("tnt_explodes", "TNT explodes"), ("command_blocks_work", "Command blocks work")] {
+            list.push(Json::obj().with("name", n).with("type", "bool").with("desc", d).with("default", "true"));
+        }
+    }
+    Json::Arr(list)
 }
 
 /// (key, group, type, label/description). type: bool | int | text | choice:a,b,c
@@ -235,4 +315,25 @@ pub fn settings_json(entries: &[(String, String)]) -> Json {
         }
     }
     Json::Arr(v)
+}
+
+#[cfg(test)]
+mod rule_tests {
+    use super::*;
+    #[test]
+    fn renamed_rules() {
+        let is = |a: &str, b: &str| (a.to_string(), b.to_string());
+        assert!(new_rule_names("26.1") && new_rule_names("26.1.2") && new_rule_names("1.21.11"));
+        assert!(!new_rule_names("1.21.1") && !new_rule_names("1.21.10") && !new_rule_names("1.20.1") && !new_rule_names(""));
+        assert_eq!(rule_for("26.1", "keepInventory", "true"), is("keep_inventory", "true"));
+        assert_eq!(rule_for("26.1", "keep_inventory", "true"), is("keep_inventory", "true"));
+        assert_eq!(rule_for("26.1", "doFireTick", "false"), is("fire_spread_radius_around_player", "0"));
+        assert_eq!(rule_for("26.1", "disableElytraMovementCheck", "true"), is("elytra_movement_check", "false"));
+        assert_eq!(rule_for("26.1", "twilightforest:some_rule", "true"), is("twilightforest:some_rule", "true"));
+        assert_eq!(rule_for("1.21.1", "keepInventory", "true"), is("keepInventory", "true"));
+        // Every rule in the list has a new name, and none of the old ones is left
+        let l = gamerules_json("26.1.2");
+        assert!(l.as_arr().unwrap().iter().all(|r| !r.str_or("name", "").chars().any(|c| c.is_ascii_uppercase())));
+        assert!(gamerules_json("1.21.1").as_arr().unwrap().iter().any(|r| r.str_or("name", "") == "keepInventory"));
+    }
 }

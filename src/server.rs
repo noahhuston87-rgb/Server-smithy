@@ -194,6 +194,18 @@ pub fn mc_minor(v: &str) -> u32 {
     v.split('.').nth(1).and_then(|x| x.split(|c: char| !c.is_ascii_digit()).next()).and_then(|x| x.parse().ok()).unwrap_or(20)
 }
 
+/// The difficulty in "The difficulty has been set to Peaceful", also when a player did it:
+/// "[Name: The difficulty has been set to Peaceful]". Chat never looks like either.
+fn difficulty_set(msg: &str) -> Option<&'static str> {
+    let m = msg.trim();
+    let m = match m.strip_prefix('[') {
+        Some(x) => x.strip_suffix(']')?.split_once(": ").filter(|(n, _)| !n.contains(' '))?.1,
+        None => m,
+    };
+    let d = m.strip_prefix("The difficulty has been set to ").or_else(|| m.strip_prefix("Set game difficulty to "))?;
+    ["peaceful", "easy", "normal", "hard"].into_iter().find(|x| d.trim().eq_ignore_ascii_case(x))
+}
+
 const DEATH_WORDS: &[&str] = &[
     "was slain", "was shot", "was killed", "was blown up", "blew up", "was fireballed", "was pummeled", "was squashed",
     "was squished", "was impaled", "was stung", "was poked", "was pricked", "was struck by lightning", "was burnt",
@@ -1240,6 +1252,17 @@ impl Server {
         self.push_line(line);
     }
 
+    fn keep_difficulty(&self, d: &str) {
+        let mut pr = self.props();
+        let Some(old) = pr.get("difficulty") else { return };
+        let numeric = old.trim().parse::<i64>().is_ok();
+        let v = if numeric { crate::catalog::difficulty_num(d).to_string() } else { d.to_string() };
+        if old.trim() != v {
+            pr.set("difficulty", &v);
+            let _ = pr.save(&self.props_path());
+        }
+    }
+
     // ------------------------------------------------------------ log events
     pub fn on_line(self: &Arc<Self>, line: String) {
         if !self.is_mc() {
@@ -1276,11 +1299,18 @@ impl Server {
                     if let Some((k, v)) = kv.split_once('=') {
                         let (k, v) = (k.trim(), v.trim());
                         if !k.is_empty() && !v.is_empty() && !k.contains(' ') && !v.contains(' ') {
+                            let (k, v) = crate::catalog::rule_for(&self.mc_version(), k, v);
                             self.send(&format!("gamerule {} {}", k, v));
                         }
                     }
                 }
             }
+            return;
+        }
+        // Minecraft goes back to server.properties' difficulty on every start, so a change
+        // made in the game or the console has to be written there too.
+        if let Some(d) = difficulty_set(&msg) {
+            self.keep_difficulty(d);
             return;
         }
         if let Some(rest) = msg.strip_prefix("UUID of player ") {
@@ -1711,6 +1741,11 @@ mod tests {
         assert_eq!(parse_nums("[1.5d, 64.0d, -3.25d]"), vec![1.5, 64.0, -3.25]);
         assert_eq!(mc_minor("1.12.2"), 12);
         assert_eq!(mc_minor("26.1"), 26);
+        assert_eq!(difficulty_set("The difficulty has been set to Peaceful"), Some("peaceful"));
+        assert_eq!(difficulty_set("[Mithril2273: The difficulty has been set to Hard]"), Some("hard"));
+        assert_eq!(difficulty_set("<Mithril2273> The difficulty has been set to Hard"), None);
+        assert_eq!(difficulty_set("[Server] The difficulty has been set to Hard"), None);
+        assert_eq!(difficulty_set("The difficulty is Easy"), None);
         assert_eq!(strip_ansi("\u{1b}[32mhi\u{1b}[0m"), "hi");
     }
 }

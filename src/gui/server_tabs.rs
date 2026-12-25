@@ -118,7 +118,7 @@ impl Gui {
                         }
                         // Remember them, for "re-apply on every start"
                         let s = app.get(&sel).ok_or("no such server")?;
-                        let mut mine: std::collections::BTreeMap<String, String> = s.p().str_or("rules", "").split(';').filter_map(|kv| kv.split_once('=')).map(|(a, b)| (a.trim().to_string(), b.trim().to_string())).collect();
+                        let mut mine: std::collections::BTreeMap<String, String> = s.p().str_or("rules", "").split(';').filter_map(|kv| kv.split_once('=')).map(|(a, b)| crate::catalog::rule_for(&s.mc_version(), a.trim(), b.trim())).collect();
                         mine.extend(d.0.clone());
                         crate::web::call(&app, true, &format!("s/{}/profile", sel), &Json::obj().with("rules", mine.iter().map(|(a, b)| format!("{}={}", a, b)).collect::<Vec<_>>().join(";")))
                     },

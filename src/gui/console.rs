@@ -543,8 +543,7 @@ impl Gui {
             }
             "mode" => (["survival", "creative", "adventure", "spectator"].iter().map(|x| (x.to_string(), String::new())).collect(), false),
             "gamerule" => {
-                let minor = crate::server::mc_minor(&s.str_or("mc_version", "1.20"));
-                (crate::catalog::gamerules_json(minor).as_arr().map(|a| a.iter().map(|r| (r.str_or("name", ""), r.str_or("desc", ""))).collect()).unwrap_or_default(), false)
+                (crate::catalog::gamerules_json(&s.str_or("mc_version", "1.20")).as_arr().map(|a| a.iter().map(|r| (r.str_or("name", ""), r.str_or("desc", ""))).collect()).unwrap_or_default(), false)
             }
             "x" | "y" | "z" | "x1" | "y1" | "z1" | "x2" | "y2" | "z2" => (vec![("~".into(), "current position".into())], false),
             "item" => reg("items"),

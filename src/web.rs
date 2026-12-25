@@ -1215,10 +1215,43 @@ fn level_dat(s: &Server) -> std::path::PathBuf {
     s.world_dir().join("level.dat")
 }
 
+fn rules_dat(s: &Server) -> std::path::PathBuf {
+    s.world_dir().join("data").join("minecraft").join("game_rules.dat")
+}
+
+/// Change one rule in 26's game_rules.dat, keeping the type the file has.
+fn set_rule_tag(t: &mut Tag, name: &str, value: &str) -> Result<(), String> {
+    let Some(Tag::Compound(g)) = t.get_mut("data") else { return Err("The world's game rules file can't be read".into()) };
+    let full = if name.contains(':') { name.to_string() } else { format!("minecraft:{}", name) };
+    match g.iter_mut().find(|(k, _)| *k == full) {
+        Some((_, Tag::Byte(b))) => *b = (value == "true") as i8,
+        Some((_, Tag::Int(i))) => *i = value.parse().map_err(|_| "not a number")?,
+        Some(_) => return Err(format!("Can't change {}", name)),
+        None => g.push((full, match value {
+            "true" => Tag::Byte(1),
+            "false" => Tag::Byte(0),
+            v => Tag::Int(v.parse().map_err(|_| "not a number")?),
+        })),
+    }
+    Ok(())
+}
+
 fn get_gamerules(s: &Arc<Server>) -> Result<Json, String> {
-    let minor = crate::server::mc_minor(&s.mc_version());
-    let list = catalog::gamerules_json(minor);
+    let list = catalog::gamerules_json(&s.mc_version());
     let mut values = Json::obj();
+    // 26 keeps them in a file of their own
+    if let Ok((_, t, _)) = crate::nbt::read_file(&rules_dat(s)) {
+        if let Some(Tag::Compound(g)) = t.get("data") {
+            for (k, v) in g {
+                let val = match v {
+                    Tag::Byte(b) => (*b != 0).to_string(),
+                    Tag::Int(i) => i.to_string(),
+                    _ => continue,
+                };
+                values.set(k.strip_prefix("minecraft:").unwrap_or(k), val);
+            }
+        }
+    }
     if let Ok((_, t, _)) = crate::nbt::read_file(&level_dat(s)) {
         if let Some(Tag::Compound(g)) = t.get("Data").and_then(|d| d.get("GameRules")) {
             for (k, v) in g {
@@ -1254,12 +1287,26 @@ fn set_gamerule(s: &Arc<Server>, name: &str, value: &str) -> Result<Json, String
     if value.is_empty() || value.contains(char::is_whitespace) {
         return Err("bad value".into());
     }
+    let (name, value) = catalog::rule_for(&s.mc_version(), name, value);
+    let (name, value) = (name.as_str(), value.as_str());
     if s.status() == Status::Running {
-        s.send(&format!("gamerule {} {}", name, value));
+        // Wait for Minecraft's answer: it refuses rules this version doesn't have
+        let n = name.to_string();
+        let r = s.send_wait(&format!("gamerule {} {}", name, value), move |m| m.contains(&format!("{} is now set to", n)) || m.contains("Incorrect argument") || m.contains("Unknown or incomplete") || m.contains("No game rule called") || m.starts_with("Invalid "), 5000);
+        if r.map(|r| !r.contains("is now set to")).unwrap_or(false) {
+            return Err(format!("Minecraft refused the game rule {} = {}. Nothing was changed.", name, value));
+        }
         return Ok(done().with("note", "Changed in the running game."));
     }
     if s.is_running() {
         return Err("Wait for the server to finish starting or stopping".into());
+    }
+    let p = rules_dat(s);
+    if let Ok((rn, mut t, gz)) = crate::nbt::read_file(&p) {
+        set_rule_tag(&mut t, name, value)?;
+        let _ = std::fs::copy(&p, p.with_file_name("game_rules.dat_smithy.bak"));
+        crate::nbt::write_file(&p, &rn, &t, gz)?;
+        return Ok(done().with("note", "Saved to the world file."));
     }
     let p = level_dat(s);
     let (rn, mut t, gz) = crate::nbt::read_file(&p).map_err(|_| "No world yet. Start the server once, then change game rules.".to_string())?;
